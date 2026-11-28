@@ -13,3 +13,7 @@ sbom/
 # Playwright output
 apps/web/playwright-report/
 apps/web/test-results/
+
+# Python bytecode
+__pycache__/
+*.pyc
