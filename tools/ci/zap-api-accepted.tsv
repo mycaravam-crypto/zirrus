@@ -1,0 +1,2 @@
+# Accepted ZAP API-scan alerts (dast.yml, W8 #28). Columns, tab-separated: plugin ID, exact alert name, owner,
+# expiry (YYYY-MM-DD), reason. Only Medium or High alerts need an entry; after the expiry the alert fails again.
