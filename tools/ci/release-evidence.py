@@ -3,15 +3,17 @@
 
   python3 -I tools/ci/release-evidence.py <owner/repo> <commit-sha> > release-evidence.md
 
-Collects, through the GitHub API (`gh`, using GH_TOKEN), the CI check runs of the release commit and the
-latest completed runs of the scheduled workflows on main, and maps them to the quality gates. Gates that
+Collects, through the GitHub API (`gh`, using GH_TOKEN), the CI check runs of the release commit (waiting up
+to EVIDENCE_WAIT_SECONDS, default 45 minutes, for running ones to finish) and the latest completed runs of the scheduled workflows on main, and maps them to the quality gates. Gates that
 need a person or the reference host are listed as pending, never as passed. The output is evidence for the
 release review, not a gate: the reviewer fills in the review section and decides.
 """
 import datetime
 import json
+import os
 import subprocess
 import sys
+import time
 
 repo, sha = sys.argv[1], sys.argv[2]
 
@@ -21,9 +23,23 @@ def api(path):
                                      check=True, capture_output=True, text=True).stdout)
 
 
-checks = {}
-for run in api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]:
-    checks.setdefault(run["name"], run)  # newest first: keep the latest attempt
+def load_checks():
+    found = {}
+    for run in api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]:
+        found.setdefault(run["name"], run)  # newest first: keep the latest attempt
+    return found
+
+
+# The release commit's own CI may still be running (a tag pushed right after a merge). Wait for it, so a
+# check that has not finished is never reported as a result; the release job itself is excluded.
+deadline = time.monotonic() + float(os.environ.get("EVIDENCE_WAIT_SECONDS", "2700"))
+while True:
+    checks = {name: run for name, run in load_checks().items() if name != os.environ.get("EVIDENCE_SELF", "release")}
+    running = [name for name, run in checks.items() if run["status"] != "completed"]
+    if not running or time.monotonic() > deadline:
+        break
+    print(f"waiting for {len(running)} CI check(s) on {sha[:7]}: {', '.join(n[:40] for n in running)}", file=sys.stderr)
+    time.sleep(30)
 
 
 def check(prefix):
@@ -65,6 +81,8 @@ gates = [
 
 def status(sources):
     results = [s[1] for s in sources]
+    if any(r in ("in_progress", "queued", "waiting", "pending", "requested") for r in results):
+        return "⏳ CI still running"
     if any(r not in ("success", "pending (manual)") for r in results):
         return "❌ not met"
     return "⏳ needs review" if "pending (manual)" in results else "✅ automated evidence passed"

@@ -28,7 +28,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75  # includes up to 45 minutes waiting for the release commit's CI (release evidence)
     permissions:
       contents: write   # create the GitHub release and its tag
       packages: write   # push images to GHCR
