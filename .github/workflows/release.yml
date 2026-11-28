@@ -1,4 +1,5 @@
-# Release (W8 #28): builds the five ZIRRUS images with OCI labels, runs the same Trivy gate as CI and,
+# Release (W8 #28): builds the five ZIRRUS images with OCI labels, runs the same Trivy gate as CI, writes
+# CycloneDX SBOMs of every image and,
 # for a SemVer tag push, publishes them to GHCR under the version tag, records their immutable digests
 # and creates a GitHub release. A manual run builds and scans a given version; it publishes only when
 # "publish" is ticked. Actions are pinned by commit SHA (ADR 0011).
@@ -67,6 +68,8 @@ jobs:
           deploy/init-secrets.sh  # throwaway secrets so Compose can resolve the file; never published
           for image in $(docker compose -f deploy/compose.yaml config --images | grep -v '^ghcr.io/' | sort -u); do docker pull -q "$image"; done
           tools/ci/scan-images.sh
+      - name: Container image SBOMs
+        run: tools/ci/image-sboms.sh image-sbom && tar -czf image-sbom.tar.gz image-sbom
       - name: Push images and record digests
         if: env.PUBLISH == 'true'
         env:
@@ -95,5 +98,5 @@ jobs:
             echo
             sed 's/^/- `/; s/$/`/' images.txt
           } > notes.md
-          gh release create "v$ZIRRUS_VERSION" images.txt --target "$GITHUB_SHA" --title "ZIRRUS $ZIRRUS_VERSION" \
+          gh release create "v$ZIRRUS_VERSION" images.txt image-sbom.tar.gz --target "$GITHUB_SHA" --title "ZIRRUS $ZIRRUS_VERSION" \
             --notes-file notes.md --generate-notes "${prerelease[@]}"

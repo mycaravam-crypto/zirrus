@@ -45,7 +45,7 @@ Short-lived branches; each PR references its issues; conventional commits; CODEO
   - pnpm lint, strict TypeScript and Vitest for the web app;
   - OpenAPI contract diff and regeneration check for the TS client;
   - coverage gate #12;
-  - NuGet/npm dependency and license scan and SBOM;
+  - NuGet/npm dependency and license scan and SBOM; CycloneDX SBOMs of every container image (Trivy, `image-sbom` artifact, attached to releases as `image-sbom.tar.gz`);
   - container image scan: Trivy (Apache-2.0, run as a pinned CI container, not shipped) on every image in `deploy/compose.yaml`, failing on fixable HIGH or CRITICAL findings. Accepted exceptions go in `deploy/trivyignore.yaml` with reason, owner and an expiry date, after which they fail the gate again.
   - DAST: a passive ZAP baseline scan (2.17.0, pinned) of the public site through Caddy in the compose job, failing on Medium or High alerts unless accepted in `tools/ci/zap-accepted.tsv` with owner and expiry. The HTML and JSON reports are kept as the `zap-report` artifact. An authenticated active scan stays a release-candidate task.
 - **Release candidate:** E2E critical paths, accessibility and security tests, with report artifacts.

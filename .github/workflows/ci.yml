@@ -134,6 +134,13 @@ jobs:
         # Every image the production Compose file runs, after the build above. Fails on HIGH or CRITICAL
         # findings that have a fix; accepted exceptions go in deploy/trivyignore.yaml with a reason, owner and expiry.
         run: tools/ci/scan-images.sh
+      - name: Container image SBOMs (CycloneDX, W8 #28)
+        run: tools/ci/image-sboms.sh "$RUNNER_TEMP/image-sbom"
+      - name: Upload image SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-sbom
+          path: ${{ runner.temp }}/image-sbom/
       - name: Smoke checks through Caddy
         run: |
           set -euo pipefail
