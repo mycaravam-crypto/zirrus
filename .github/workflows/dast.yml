@@ -42,10 +42,18 @@ jobs:
           chmod 777 "$RUNNER_TEMP/zap"
           cp packages/api-client/openapi/zirrus-api.json "$RUNNER_TEMP/zap/openapi.json"
           python3 -I tools/ci/dast-session.py alice "$RUNNER_TEMP/zap-session/replacer.conf"
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           docker run --rm --network host -v "$RUNNER_TEMP/zap:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af \
             zap-api-scan.py -t openapi.json -f openapi -O http://localhost -I -J zap-api.json -r zap-api.html \
             -z "$(cat "$RUNNER_TEMP/zap-session/replacer.conf") -config scanner.maxScanDurationInMins=30"
+          # Prove the scan was authenticated: only signed-in requests leave audit events (changes, or
+          # access.denied for authenticated 403/404). An unauthenticated scan only gets 401s and leaves none.
+          owner="$(cat deploy/secrets/postgres_password)"
+          audited=$(docker compose -f deploy/compose.yaml -f deploy/compose.test.yaml exec -T -e PGPASSWORD="$owner" postgres \
+            psql -h localhost -U zirrus -d zirrus -At -c "SELECT action || ' ' || count(*) FROM audit_events WHERE occurred_at >= '$started' GROUP BY action ORDER BY action")
+          echo "audit events during the scan:"; echo "${audited:-none}"
+          test -n "$audited" || { echo "::error::the scan left no audit events, so its requests were not authenticated"; exit 1; }
           python3 -I tools/ci/zap-gate.py "$RUNNER_TEMP/zap/zap-api.json" tools/ci/zap-api-accepted.tsv
       - name: Upload ZAP API report
         if: always()
