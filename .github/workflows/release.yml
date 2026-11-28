@@ -32,6 +32,8 @@ jobs:
     permissions:
       contents: write   # create the GitHub release and its tag
       packages: write   # push images to GHCR
+      checks: read      # release evidence: CI results of the release commit
+      actions: read     # release evidence: latest scheduled benchmark, soak and DAST runs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -70,6 +72,15 @@ jobs:
           tools/ci/scan-images.sh
       - name: Container image SBOMs
         run: tools/ci/image-sboms.sh image-sbom && tar -czf image-sbom.tar.gz image-sbom
+      - name: Release evidence (Q1–Q10)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/ci/release-evidence.py "$GITHUB_REPOSITORY" "$GITHUB_SHA" | tee release-evidence.md
+      - name: Upload release evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-evidence
+          path: release-evidence.md
       - name: Push images and record digests
         if: env.PUBLISH == 'true'
         env:
@@ -98,5 +109,5 @@ jobs:
             echo
             sed 's/^/- `/; s/$/`/' images.txt
           } > notes.md
-          gh release create "v$ZIRRUS_VERSION" images.txt image-sbom.tar.gz --target "$GITHUB_SHA" --title "ZIRRUS $ZIRRUS_VERSION" \
+          gh release create "v$ZIRRUS_VERSION" images.txt image-sbom.tar.gz release-evidence.md --target "$GITHUB_SHA" --title "ZIRRUS $ZIRRUS_VERSION" \
             --notes-file notes.md --generate-notes "${prerelease[@]}"
