@@ -66,10 +66,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the current catalog metadata schema */
+        /**
+         * Read the current catalog metadata schema
+         * @description The ETag carries the version, for If-Match when creating the next version.
+         */
         get: operations["GetMetadataSchema"];
         put?: never;
-        /** Create the initial metadata schema (organization administrators only) */
+        /**
+         * Create the first or the next metadata schema version (organization administrators only)
+         * @description Without a schema, creates version 1. Afterwards send the current ETag in If-Match: the next version replaces it and migrates existing metadata (removed fields lose their values, fields that become multiple wrap their value in a list). Type changes and multiple-to-single changes are refused with 400; a stale If-Match returns 412.
+         */
         post: operations["CreateMetadataSchema"];
         delete?: never;
         options?: never;
@@ -760,7 +766,9 @@ export interface operations {
     CreateMetadataSchema: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "If-Match"?: string;
+            };
             path: {
                 catalogId: string;
             };
@@ -810,6 +818,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

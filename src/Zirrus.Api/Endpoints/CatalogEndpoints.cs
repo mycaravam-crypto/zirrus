@@ -44,23 +44,53 @@ internal static class CatalogEndpoints
 
         var admin = catalogs.MapGroup("/").RequireAuthorization(AuthenticationSetup.OrganizationAdminPolicy);
 
-        catalogs.MapGet("/{catalogId:guid}/metadata-schema", async (Guid catalogId, SchemaAdministration schemas, CancellationToken cancellationToken) =>
-                ToHttp(await schemas.GetAsync(catalogId, cancellationToken)))
+        catalogs.MapGet("/{catalogId:guid}/metadata-schema", async (Guid catalogId, SchemaAdministration schemas, HttpContext http, CancellationToken cancellationToken) =>
+            {
+                var result = await schemas.GetAsync(catalogId, cancellationToken);
+                if (result.Value is { } schema)
+                {
+                    http.Response.Headers.ETag = $"\"{schema.Version}\"";
+                }
+
+                return ToHttp(result);
+            })
             .WithName("GetMetadataSchema")
             .WithSummary("Read the current catalog metadata schema")
+            .WithDescription("The ETag carries the version, for If-Match when creating the next version.")
             .Produces<SchemaDetails>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         admin.MapPost("/{catalogId:guid}/metadata-schema", async (Guid catalogId, Zirrus.Domain.Assets.MetadataFieldDefinition[] fields,
-                SchemaAdministration schemas, CancellationToken cancellationToken) =>
-                ToHttp(await schemas.CreateAsync(catalogId, fields, cancellationToken), created: _ => $"/api/v1/catalogs/{catalogId}/metadata-schema"))
+                [Microsoft.AspNetCore.Mvc.FromHeader(Name = "If-Match")] string? ifMatch, SchemaAdministration schemas, HttpContext http, CancellationToken cancellationToken) =>
+            {
+                int? expected = null;
+                if (ifMatch is not null)
+                {
+                    if (!int.TryParse(ifMatch.Trim('"'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var version))
+                    {
+                        return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "If-Match must carry the schema ETag.");
+                    }
+
+                    expected = version;
+                }
+
+                var result = await schemas.CreateAsync(catalogId, fields, expected, cancellationToken);
+                if (result.Value is { } schema)
+                {
+                    http.Response.Headers.ETag = $"\"{schema.Version}\"";
+                }
+
+                return ToHttp(result, created: _ => $"/api/v1/catalogs/{catalogId}/metadata-schema");
+            })
             .WithName("CreateMetadataSchema")
-            .WithSummary("Create the initial metadata schema (organization administrators only)")
+            .WithSummary("Create the first or the next metadata schema version (organization administrators only)")
+            .WithDescription("Without a schema, creates version 1. Afterwards send the current ETag in If-Match: the next version replaces it and migrates existing metadata (removed fields lose their values, fields that become multiple wrap their value in a list). Type changes and multiple-to-single changes are refused with 400; a stale If-Match returns 412.")
             .Produces<SchemaDetails>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
 
         catalogs.MapGet("/{catalogId:guid}/categories", async (Guid catalogId, CategoryManagement categories, CancellationToken cancellationToken) =>
                 ToHttp(await categories.ListAsync(catalogId, cancellationToken)))
@@ -208,6 +238,7 @@ internal static class CatalogEndpoints
         OperationStatus.Forbidden => Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: result.Error),
         OperationStatus.NotFound => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Error),
         OperationStatus.Conflict => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error),
+        OperationStatus.PreconditionFailed => Results.Problem(statusCode: StatusCodes.Status412PreconditionFailed, title: result.Error),
         _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Error),
     };
 }

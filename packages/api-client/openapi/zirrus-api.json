@@ -147,6 +147,7 @@
           "Catalogs"
         ],
         "summary": "Read the current catalog metadata schema",
+        "description": "The ETag carries the version, for If-Match when creating the next version.",
         "operationId": "GetMetadataSchema",
         "parameters": [
           {
@@ -186,7 +187,8 @@
         "tags": [
           "Catalogs"
         ],
-        "summary": "Create the initial metadata schema (organization administrators only)",
+        "summary": "Create the first or the next metadata schema version (organization administrators only)",
+        "description": "Without a schema, creates version 1. Afterwards send the current ETag in If-Match: the next version replaces it and migrates existing metadata (removed fields lose their values, fields that become multiple wrap their value in a list). Type changes and multiple-to-single changes are refused with 400; a stale If-Match returns 412.",
         "operationId": "CreateMetadataSchema",
         "parameters": [
           {
@@ -196,6 +198,13 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -255,6 +264,16 @@
           },
           "409": {
             "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
             "content": {
               "application/problem+json": {
                 "schema": {

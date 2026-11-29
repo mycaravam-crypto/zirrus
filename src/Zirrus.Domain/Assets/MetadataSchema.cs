@@ -99,8 +99,15 @@ public sealed class MetadataField
 public sealed record MetadataFieldDefinition(string Key, string Label, MetadataFieldType Type, bool Required = false, bool Multiple = false);
 
 /// <summary>
+/// How existing asset metadata changes when a schema version replaces the previous one (ADR 0012).
+/// </summary>
+/// <param name="RemovedKeys">Fields dropped by the new version; their values are removed.</param>
+/// <param name="WrappedKeys">Fields that became multiple; a single value becomes a one-element list.</param>
+public sealed record SchemaMigration(IReadOnlyList<string> RemovedKeys, IReadOnlyList<string> WrappedKeys);
+
+/// <summary>
 /// A versioned set of typed fields for a catalog. Versions are immutable; a change creates the next
-/// version, so schema migrations are explicit (data-storage-search.md).
+/// version together with an explicit <see cref="SchemaMigration"/> of existing metadata (ADR 0012).
 /// </summary>
 public sealed class MetadataSchema
 {
@@ -165,5 +172,51 @@ public sealed class MetadataSchema
         }
 
         return schema;
+    }
+
+    /// <summary>
+    /// Builds the next version from <paramref name="current"/>. Fields may be added, removed, relabelled,
+    /// reordered, made required or optional, and changed from single to multiple. A type change or a
+    /// change from multiple to single would lose or reinterpret values and is refused: add a new field instead.
+    /// </summary>
+    /// <param name="catalog">Owning catalog.</param>
+    /// <param name="current">Current version.</param>
+    /// <param name="fields">Field definitions of the next version.</param>
+    /// <param name="now">Current time.</param>
+    /// <returns>The next version and the migration of existing metadata.</returns>
+    /// <exception cref="ArgumentException">The fields are invalid or the change is not supported.</exception>
+    public static (MetadataSchema Schema, SchemaMigration Migration) Evolve(Catalogs.Catalog catalog, MetadataSchema current,
+        IReadOnlyList<MetadataFieldDefinition> fields, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        var next = Create(catalog, current.Version + 1, fields, now);
+        var nextFields = next.Fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
+        var removed = new List<string>();
+        var wrapped = new List<string>();
+        foreach (var old in current.Fields)
+        {
+            if (!nextFields.TryGetValue(old.Key, out var field))
+            {
+                removed.Add(old.Key);
+                continue;
+            }
+
+            if (field.Type != old.Type)
+            {
+                throw new ArgumentException($"Field '{old.Key}' cannot change its type; add a new field and remove this one.", nameof(fields));
+            }
+
+            if (old.Multiple && !field.Multiple)
+            {
+                throw new ArgumentException($"Field '{old.Key}' cannot change from multiple values to one.", nameof(fields));
+            }
+
+            if (!old.Multiple && field.Multiple)
+            {
+                wrapped.Add(old.Key);
+            }
+        }
+
+        return (next, new SchemaMigration(removed, wrapped));
     }
 }
