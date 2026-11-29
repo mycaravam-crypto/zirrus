@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
@@ -53,6 +52,9 @@ internal static class AssetEndpoints
             .WithSummary("Upload a JPEG, PNG or WebP image into quarantine (editors)")
             .WithDescription("multipart/form-data with one part named 'file'; send the CSRF token in X-CSRF-TOKEN. The format is detected from the content. The response lists duplicates in the catalog by SHA-256.")
             .Accepts<IFormFile>("multipart/form-data")
+            // The upload limit plus multipart overhead, applied by routing (so also to an idempotent replay);
+            // the use case enforces the exact file limit.
+            .WithMetadata(new RequestSizeLimitAttribute(MediaFormat.MaxUploadBytes + (1024 * 1024)))
             .Produces<UploadResult>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -168,12 +170,6 @@ internal static class AssetEndpoints
     /// <returns>201 with the quarantined asset, or problem details.</returns>
     private static async Task<IResult> UploadAsync(Guid catalogId, HttpContext http, UploadAsset upload, CancellationToken cancellationToken)
     {
-        // Allow the upload limit plus multipart overhead; the use case enforces the exact file limit.
-        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-        {
-            limit.MaxRequestBodySize = MediaFormat.MaxUploadBytes + (1024 * 1024);
-        }
-
         if (!MediaTypeHeaderValue.TryParse(http.Request.ContentType, out var contentType)
             || !contentType.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase)
             || HeaderUtilities.RemoveQuotes(contentType.Boundary).Value is not { Length: > 0 and <= 200 } boundary)

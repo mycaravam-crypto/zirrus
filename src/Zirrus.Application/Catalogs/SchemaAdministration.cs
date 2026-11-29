@@ -14,8 +14,11 @@ public interface ISchemaStore
     /// <summary>Reads the latest schema, including its fields.</summary>
     Task<MetadataSchema?> FindLatestAsync(Guid organizationId, Guid catalogId, CancellationToken cancellationToken);
 
-    /// <summary>Inserts a schema; returns false when its version already exists.</summary>
-    Task<bool> TryAddAsync(MetadataSchema schema, CancellationToken cancellationToken);
+    /// <summary>
+    /// Inserts a schema and, for a later version, migrates the catalog's asset metadata in the same
+    /// transaction; returns false when the version already exists.
+    /// </summary>
+    Task<bool> TryAddAsync(MetadataSchema schema, SchemaMigration? migration, CancellationToken cancellationToken);
 }
 
 /// <summary>Public schema representation.</summary>
@@ -32,7 +35,7 @@ public sealed record SchemaDetails(int Version, IReadOnlyList<MetadataFieldDefin
     }
 }
 
-/// <summary>Catalog-scoped schema reads and administrator-only initial schema creation.</summary>
+/// <summary>Catalog-scoped schema reads and administrator-only schema versions (ADR 0012).</summary>
 /// <param name="store">Schema persistence.</param>
 /// <param name="access">Catalog authorization.</param>
 /// <param name="users">Current user.</param>
@@ -54,9 +57,16 @@ public sealed class SchemaAdministration(ISchemaStore store, CatalogAccess acces
         return OperationResult.Ok(schema is null ? new SchemaDetails(0, []) : SchemaDetails.From(schema));
     }
 
-    /// <summary>Creates the first schema. Subsequent revisions require an explicit migration policy.</summary>
+    /// <summary>
+    /// Creates the first schema, or the next version when <paramref name="expectedVersion"/> names the
+    /// current one; existing asset metadata is migrated with it (ADR 0012).
+    /// </summary>
+    /// <param name="catalogId">Catalog.</param>
+    /// <param name="fields">Field definitions of the new version.</param>
+    /// <param name="expectedVersion">Current version from If-Match; required once a schema exists.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
     public async Task<OperationResult<SchemaDetails>> CreateAsync(Guid catalogId, IReadOnlyList<MetadataFieldDefinition>? fields,
-        CancellationToken cancellationToken)
+        int? expectedVersion, CancellationToken cancellationToken)
     {
         if (users.User is not { IsOrganizationAdmin: true })
         {
@@ -74,24 +84,41 @@ public sealed class SchemaAdministration(ISchemaStore store, CatalogAccess acces
             return OperationResult.Fail<SchemaDetails>(OperationStatus.Invalid, "Field definitions are required.");
         }
 
-        if (await store.FindLatestAsync(organization.Id, catalogId, cancellationToken) is not null)
+        var current = await store.FindLatestAsync(organization.Id, catalogId, cancellationToken);
+        if (current is not null && expectedVersion is null)
         {
-            return OperationResult.Fail<SchemaDetails>(OperationStatus.Conflict, "A schema already exists; schema evolution requires migration.");
+            return OperationResult.Fail<SchemaDetails>(OperationStatus.Conflict, "A schema already exists; send its version in If-Match to create the next one.");
+        }
+
+        if ((expectedVersion ?? 0) != (current?.Version ?? 0))
+        {
+            return OperationResult.Fail<SchemaDetails>(OperationStatus.PreconditionFailed, "The schema version is stale.");
         }
 
         MetadataSchema schema;
+        SchemaMigration? migration = null;
         try
         {
-            schema = MetadataSchema.Create(catalog, 1, fields, time.GetUtcNow());
+            if (current is null)
+            {
+                schema = MetadataSchema.Create(catalog, 1, fields, time.GetUtcNow());
+            }
+            else
+            {
+                (schema, migration) = MetadataSchema.Evolve(catalog, current, fields, time.GetUtcNow());
+            }
         }
         catch (ArgumentException ex)
         {
             return OperationResult.Fail<SchemaDetails>(OperationStatus.Invalid, ex.Message);
         }
 
-        audit.Record(new AuditEntry(AuditActions.SchemaCreate, users.User!.Subject, organization.Id, catalogId, schema.Id, $"version={schema.Version}; fields={schema.Fields.Count}"));
-        return await store.TryAddAsync(schema, cancellationToken)
+        var detail = $"version={schema.Version}; fields={schema.Fields.Count}"
+            + (migration is null ? string.Empty : $"; removed={string.Join(',', migration.RemovedKeys)}; wrapped={string.Join(',', migration.WrappedKeys)}");
+        audit.Record(new AuditEntry(AuditActions.SchemaCreate, users.User!.Subject, organization.Id, catalogId, schema.Id, detail));
+        return await store.TryAddAsync(schema, migration, cancellationToken)
             ? OperationResult.Ok(SchemaDetails.From(schema))
-            : OperationResult.Fail<SchemaDetails>(OperationStatus.Conflict, "A schema already exists.");
+            : OperationResult.Fail<SchemaDetails>(current is null ? OperationStatus.Conflict : OperationStatus.PreconditionFailed,
+                current is null ? "A schema already exists." : "The schema version is stale.");
     }
 }

@@ -122,18 +122,63 @@ public sealed class CatalogAccessTests
         var fields = new[] { new MetadataFieldDefinition("title", "Title", MetadataFieldType.Text) };
         Assert.Equal(OperationStatus.NotFound, (await Service(Outsider).GetAsync(_press.Id, ct)).Status);
         Assert.Equal(0, (await Service(Viewer).GetAsync(_press.Id, ct)).Value!.Version);
-        Assert.Equal(OperationStatus.Forbidden, (await Service(Editor).CreateAsync(_press.Id, fields, ct)).Status);
-        Assert.Equal(OperationStatus.Forbidden, (await Service(null).CreateAsync(_press.Id, fields, ct)).Status);
-        Assert.Equal(OperationStatus.NotFound, (await Service(Admin).CreateAsync(_archive.Id, fields, ct)).Status);
-        Assert.Equal(OperationStatus.Invalid, (await Service(Admin).CreateAsync(_press.Id, null, ct)).Status);
-        Assert.Equal(OperationStatus.Invalid, (await Service(Admin).CreateAsync(_press.Id, [null!], ct)).Status);
-        Assert.Equal(OperationStatus.Invalid, (await Service(Admin).CreateAsync(_press.Id, [new("INVALID!", "Title", MetadataFieldType.Text)], ct)).Status);
+        Assert.Equal(OperationStatus.Forbidden, (await Service(Editor).CreateAsync(_press.Id, fields, null, ct)).Status);
+        Assert.Equal(OperationStatus.Forbidden, (await Service(null).CreateAsync(_press.Id, fields, null, ct)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Service(Admin).CreateAsync(_archive.Id, fields, null, ct)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await Service(Admin).CreateAsync(_press.Id, null, null, ct)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await Service(Admin).CreateAsync(_press.Id, [null!], null, ct)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await Service(Admin).CreateAsync(_press.Id, [new("INVALID!", "Title", MetadataFieldType.Text)], null, ct)).Status);
         store.RejectInsert = true;
-        Assert.Equal(OperationStatus.Conflict, (await Service(Admin).CreateAsync(_press.Id, fields, ct)).Status);
+        Assert.Equal(OperationStatus.Conflict, (await Service(Admin).CreateAsync(_press.Id, fields, null, ct)).Status);
         store.RejectInsert = false;
-        Assert.Equal(OperationStatus.Ok, (await Service(Admin).CreateAsync(_press.Id, fields, ct)).Status);
+        Assert.Equal(OperationStatus.Ok, (await Service(Admin).CreateAsync(_press.Id, fields, null, ct)).Status);
         Assert.Equal(1, (await Service(Viewer).GetAsync(_press.Id, ct)).Value!.Version);
-        Assert.Equal(OperationStatus.Conflict, (await Service(Admin).CreateAsync(_press.Id, fields, ct)).Status);
+        Assert.Equal(OperationStatus.Conflict, (await Service(Admin).CreateAsync(_press.Id, fields, null, ct)).Status);
+        Assert.Equal(OperationStatus.PreconditionFailed, (await Service(Admin).CreateAsync(_press.Id, fields, 0, ct)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await Service(Admin).CreateAsync(_press.Id, [new("title", "Title", MetadataFieldType.Number)], 1, ct)).Status);
+        store.RejectInsert = true;
+        Assert.Equal(OperationStatus.PreconditionFailed, (await Service(Admin).CreateAsync(_press.Id, fields, 1, ct)).Status);
+        store.RejectInsert = false;
+        Assert.Equal(OperationStatus.Ok, (await Service(Admin).CreateAsync(_press.Id, [new("title", "Title", MetadataFieldType.Text, Multiple: true)], 1, ct)).Status);
+        Assert.Equal(["title"], store.Migration!.WrappedKeys);
+        Assert.Equal(2, (await Service(Viewer).GetAsync(_press.Id, ct)).Value!.Version);
+        Assert.Equal(OperationStatus.Conflict, (await Service(Admin).CreateAsync(_press.Id, fields, null, ct)).Status);
+    }
+
+    [Fact]
+    public async Task Category_maintenance_is_admin_only_and_maps_store_outcomes()
+    {
+        var store = new CategoryMemory(_press);
+        CategoryManagement Service(CurrentUser? user) => new(store, new CatalogAccess(_catalogs, Users(user), Organization), Users(user), Organization, new FixedTime(Now), _audit);
+        var ct = TestContext.Current.CancellationToken;
+        var root = (await Service(Admin).CreateAsync(_press.Id, null, "Root", ct)).Value!;
+        var other = (await Service(Admin).CreateAsync(_press.Id, null, "Other", ct)).Value!;
+
+        Assert.Equal(OperationStatus.Forbidden, (await Service(Editor).RenameAsync(_press.Id, root.Id, "X", ct)).Status);
+        Assert.Equal(OperationStatus.Forbidden, (await Service(Editor).MoveAsync(_press.Id, root.Id, null, ct)).Status);
+        Assert.Equal(OperationStatus.Forbidden, (await Service(Editor).DeleteAsync(_press.Id, root.Id, ct)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Service(Admin).RenameAsync(_press.Id, Guid.NewGuid(), "X", ct)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Service(Admin).DeleteAsync(_press.Id, Guid.NewGuid(), ct)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Service(Admin).MoveAsync(_press.Id, root.Id, Guid.NewGuid(), ct)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await Service(Admin).RenameAsync(_press.Id, root.Id, " ", ct)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await Service(Admin).MoveAsync(_press.Id, root.Id, root.Id, ct)).Status);
+        Assert.Equal("Renamed", (await Service(Admin).RenameAsync(_press.Id, root.Id, "Renamed", ct)).Value!.Name);
+        Assert.Equal(other.Id, (await Service(Admin).MoveAsync(_press.Id, root.Id, other.Id, ct)).Value!.ParentId);
+        Assert.Null((await Service(Admin).MoveAsync(_press.Id, root.Id, null, ct)).Value!.ParentId);
+        Assert.Equal(OperationStatus.Ok, (await Service(Admin).DeleteAsync(_press.Id, root.Id, ct)).Status);
+
+        foreach (var (write, status) in new[]
+        {
+            (CategoryWrite.NameTaken, OperationStatus.Conflict),
+            (CategoryWrite.Cycle, OperationStatus.Conflict),
+            (CategoryWrite.HasChildren, OperationStatus.Conflict),
+            (CategoryWrite.NotFound, OperationStatus.NotFound),
+        })
+        {
+            store.NextWrite = write;
+            Assert.Equal(status, (await Service(Admin).MoveAsync(_press.Id, root.Id, other.Id, ct)).Status);
+            Assert.Equal(status, (await Service(Admin).DeleteAsync(_press.Id, root.Id, ct)).Status);
+        }
     }
 
     [Fact]
@@ -212,10 +257,12 @@ public sealed class CatalogAccessTests
         public Task<Catalog?> FindCatalogAsync(Guid organizationId, Guid catalogId, CancellationToken cancellationToken) =>
             Task.FromResult<Catalog?>(catalog.Id == catalogId && catalog.OrganizationId == organizationId ? catalog : null);
         public Task<MetadataSchema?> FindLatestAsync(Guid organizationId, Guid catalogId, CancellationToken cancellationToken) => Task.FromResult(_schema);
-        public Task<bool> TryAddAsync(MetadataSchema schema, CancellationToken cancellationToken)
+        public SchemaMigration? Migration { get; private set; }
+        public Task<bool> TryAddAsync(MetadataSchema schema, SchemaMigration? migration, CancellationToken cancellationToken)
         {
             if (RejectInsert) return Task.FromResult(false);
             _schema = schema;
+            Migration = migration;
             return Task.FromResult(true);
         }
     }
@@ -253,6 +300,9 @@ public sealed class CatalogAccessTests
             Assigned.Remove(categoryId);
             return Task.CompletedTask;
         }
+        public CategoryWrite NextWrite { get; set; } = CategoryWrite.Done;
+        public Task<CategoryWrite> UpdateAsync(Category category, CancellationToken cancellationToken) => Task.FromResult(NextWrite);
+        public Task<CategoryWrite> DeleteAsync(Category category, CancellationToken cancellationToken) => Task.FromResult(NextWrite);
     }
 
     private Task<IReadOnlyList<CatalogSummary>> List(CurrentUser? user) =>
