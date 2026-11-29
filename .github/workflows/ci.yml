@@ -48,7 +48,7 @@ jobs:
           # TEMPORARY diagnostics: container lifetimes and per-test times
           docker events --filter type=container --format '{{.TimeNano}} {{.Status}} {{.From}}' > "$RUNNER_TEMP/events.txt" &
           start=$(date +%s%N)
-          dotnet test --project tests/Zirrus.Api.Tests -c Release --no-build --coverlet --coverlet-output-format cobertura --report-xunit
+          dotnet test --project tests/Zirrus.Api.Tests -c Release --no-build --coverlet --coverlet-output-format cobertura --output detailed
           kill %1 || true
           python3 - "$start" "$RUNNER_TEMP/events.txt" <<'PY'
           import sys, collections
@@ -61,13 +61,6 @@ jobs:
           for (image, status), v in sorted(seen.items(), key=lambda kv: kv[1]["first"]):
               print(f"{image[:40]:40} {status:15} n={v['n']:3} first={v['first']:6.1f}s last={v['last']:6.1f}s")
           PY
-          find tests -path '*TestResults*' -name '*.xml' ! -name '*cobertura*' -print -exec python3 -c '
-          import sys, xml.etree.ElementTree as ET
-          r = ET.parse(sys.argv[1]).getroot()
-          for c in sorted(r.iter("collection"), key=lambda c: -float(c.get("time", 0)))[:20]: print(f"{float(c.get("time")):7.2f}s  {c.get("total"):>4} tests  {c.get("name")}")
-          print("--- slowest tests")
-          for t in sorted(r.iter("test"), key=lambda t: -float(t.get("time", 0)))[:15]: print(f"{float(t.get("time")):7.2f}s  {t.get("name")[:120]}")
-          ' {} \;
       - name: Upload coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
