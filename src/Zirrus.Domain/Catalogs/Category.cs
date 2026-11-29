@@ -4,7 +4,7 @@ namespace Zirrus.Domain.Catalogs;
 
 /// <summary>
 /// A node in a catalog's category tree. The parent must be in the same catalog, enforced by a
-/// composite foreign key; cycle prevention on moves follows with category management (W5).
+/// composite foreign key. Moves are checked for cycles by the store, which serializes them per catalog.
 /// </summary>
 public sealed class Category
 {
@@ -59,6 +59,23 @@ public sealed class Category
     {
         ArgumentNullException.ThrowIfNull(parent);
         return new Category(Guid.NewGuid(), parent.OrganizationId, parent.CatalogId, parent.Id, ValidateName(name), now);
+    }
+
+    /// <summary>Renames the category; sibling uniqueness is enforced by the store.</summary>
+    /// <param name="name">Name; trimmed, 1–200 characters.</param>
+    public void Rename(string name) => Name = ValidateName(name);
+
+    /// <summary>Moves the category under another node of the same catalog, or to the root.</summary>
+    /// <param name="parent">New parent, or null for a root. Descendants are refused by the store.</param>
+    /// <exception cref="ArgumentException">The parent is this category or belongs to another catalog.</exception>
+    public void MoveUnder(Category? parent)
+    {
+        if (parent is not null && (parent.Id == Id || parent.CatalogId != CatalogId))
+        {
+            throw new ArgumentException("A category cannot be moved under itself or into another catalog.", nameof(parent));
+        }
+
+        ParentId = parent?.Id;
     }
 
     private static string ValidateName(string name)

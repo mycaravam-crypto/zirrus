@@ -66,6 +66,7 @@ public static class DependencyInjection
         services.AddScoped<ISchemaStore, SchemaStore>();
         services.AddScoped<SchemaAdministration>();
         services.AddScoped<ICategoryStore, CategoryStore>();
+        services.AddScoped<Zirrus.Application.Idempotency.IIdempotencyStore, IdempotencyStore>();
         services.AddScoped<CategoryManagement>();
         services.AddScoped<IAssetStore, AssetStore>();
         services.AddScoped<AssetUseCases>();

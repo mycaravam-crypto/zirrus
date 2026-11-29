@@ -6,7 +6,7 @@ UUID identifiers. A single organization is proposed; retain organization_id on c
 
 - **Assets:** a catalog owns asset records. An asset has an immutable original blob reference, SHA-256 checksum, size, MIME type, state, revision, timestamps and typed metadata JSONB.
 - **Categories:** a parent must belong to the same catalog; prevent cycles transactionally. Asset-category pairs are unique.
-- **Metadata schema:** fields carry type, required flag, cardinality, validation and schema version. Identity, lifecycle, ownership, timestamps, integrity and indexed common fields are relational; custom descriptive fields are JSONB. Field keys are stable, values validated server-side, schema migrations explicit and tested.
+- **Metadata schema:** fields carry type, required flag, cardinality, validation and schema version. Identity, lifecycle, ownership, timestamps, integrity and indexed common fields are relational; custom descriptive fields are JSONB. Field keys are stable, values validated server-side, schema migrations explicit and tested: a new version migrates existing metadata in its own transaction and allows only compatible changes ([ADR 0012](../adr/0012-schema-evolution.md)).
 - **Embedded metadata:** store extracted EXIF/IPTC/XMP values separately from user overrides and preserve provenance; normalize timestamps with timezone where known.
 - **Deferred:** multilingual free text is supported; per-language title maps await scope review. Collections and binary versions are conceptual only, with no MVP tables unless approved.
 ```mermaid

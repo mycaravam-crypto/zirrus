@@ -71,4 +71,13 @@ public static class AuditActions
 
     /// <summary>An asset was removed from a category.</summary>
     public const string CategoryUnassign = "category.unassign";
+
+    /// <summary>A category was renamed.</summary>
+    public const string CategoryRename = "category.rename";
+
+    /// <summary>A category was moved to another parent.</summary>
+    public const string CategoryMove = "category.move";
+
+    /// <summary>A category was deleted, with its asset assignments.</summary>
+    public const string CategoryDelete = "category.delete";
 }

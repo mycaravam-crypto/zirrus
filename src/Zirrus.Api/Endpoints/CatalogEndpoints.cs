@@ -18,6 +18,14 @@ public sealed record SetCatalogMemberRequest(string Role);
 /// <param name="ParentId">Parent category, or null for a root.</param>
 public sealed record CreateCategoryRequest(string Name, Guid? ParentId = null);
 
+/// <summary>Request to rename a category.</summary>
+/// <param name="Name">New display name, unique among siblings.</param>
+public sealed record RenameCategoryRequest(string Name);
+
+/// <summary>Request to move a category.</summary>
+/// <param name="ParentId">New parent in the same catalog, or null to make it a root.</param>
+public sealed record MoveCategoryRequest(Guid? ParentId);
+
 /// <summary>Catalog and role-assignment endpoints.</summary>
 internal static class CatalogEndpoints
 {
@@ -36,23 +44,53 @@ internal static class CatalogEndpoints
 
         var admin = catalogs.MapGroup("/").RequireAuthorization(AuthenticationSetup.OrganizationAdminPolicy);
 
-        catalogs.MapGet("/{catalogId:guid}/metadata-schema", async (Guid catalogId, SchemaAdministration schemas, CancellationToken cancellationToken) =>
-                ToHttp(await schemas.GetAsync(catalogId, cancellationToken)))
+        catalogs.MapGet("/{catalogId:guid}/metadata-schema", async (Guid catalogId, SchemaAdministration schemas, HttpContext http, CancellationToken cancellationToken) =>
+            {
+                var result = await schemas.GetAsync(catalogId, cancellationToken);
+                if (result.Value is { } schema)
+                {
+                    http.Response.Headers.ETag = $"\"{schema.Version}\"";
+                }
+
+                return ToHttp(result);
+            })
             .WithName("GetMetadataSchema")
             .WithSummary("Read the current catalog metadata schema")
+            .WithDescription("The ETag carries the version, for If-Match when creating the next version.")
             .Produces<SchemaDetails>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         admin.MapPost("/{catalogId:guid}/metadata-schema", async (Guid catalogId, Zirrus.Domain.Assets.MetadataFieldDefinition[] fields,
-                SchemaAdministration schemas, CancellationToken cancellationToken) =>
-                ToHttp(await schemas.CreateAsync(catalogId, fields, cancellationToken), created: _ => $"/api/v1/catalogs/{catalogId}/metadata-schema"))
+                [Microsoft.AspNetCore.Mvc.FromHeader(Name = "If-Match")] string? ifMatch, SchemaAdministration schemas, HttpContext http, CancellationToken cancellationToken) =>
+            {
+                int? expected = null;
+                if (ifMatch is not null)
+                {
+                    if (!int.TryParse(ifMatch.Trim('"'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var version))
+                    {
+                        return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "If-Match must carry the schema ETag.");
+                    }
+
+                    expected = version;
+                }
+
+                var result = await schemas.CreateAsync(catalogId, fields, expected, cancellationToken);
+                if (result.Value is { } schema)
+                {
+                    http.Response.Headers.ETag = $"\"{schema.Version}\"";
+                }
+
+                return ToHttp(result, created: _ => $"/api/v1/catalogs/{catalogId}/metadata-schema");
+            })
             .WithName("CreateMetadataSchema")
-            .WithSummary("Create the initial metadata schema (organization administrators only)")
+            .WithSummary("Create the first or the next metadata schema version (organization administrators only)")
+            .WithDescription("Without a schema, creates version 1. Afterwards send the current ETag in If-Match: the next version replaces it and migrates existing metadata (removed fields lose their values, fields that become multiple wrap their value in a list). Type changes and multiple-to-single changes are refused with 400; a stale If-Match returns 412.")
             .Produces<SchemaDetails>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
 
         catalogs.MapGet("/{catalogId:guid}/categories", async (Guid catalogId, CategoryManagement categories, CancellationToken cancellationToken) =>
                 ToHttp(await categories.ListAsync(catalogId, cancellationToken)))
@@ -69,6 +107,43 @@ internal static class CatalogEndpoints
             .WithSummary("Create a root or child category (administrators only)")
             .Produces<CategoryDetails>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        admin.MapPut("/{catalogId:guid}/categories/{categoryId:guid}/name", async (Guid catalogId, Guid categoryId, RenameCategoryRequest request,
+                CategoryManagement categories, CancellationToken cancellationToken) =>
+                ToHttp(await categories.RenameAsync(catalogId, categoryId, request.Name, cancellationToken)))
+            .WithName("RenameCategory")
+            .WithSummary("Rename a category (administrators only)")
+            .Produces<CategoryDetails>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        admin.MapPut("/{catalogId:guid}/categories/{categoryId:guid}/parent", async (Guid catalogId, Guid categoryId, MoveCategoryRequest request,
+                CategoryManagement categories, CancellationToken cancellationToken) =>
+                ToHttp(await categories.MoveAsync(catalogId, categoryId, request.ParentId, cancellationToken)))
+            .WithName("MoveCategory")
+            .WithSummary("Move a category under another one, or to the root (administrators only)")
+            .WithDescription("Moving a category under itself or one of its descendants is refused with 409, as is a sibling name clash at the destination.")
+            .Produces<CategoryDetails>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        admin.MapDelete("/{catalogId:guid}/categories/{categoryId:guid}", async (Guid catalogId, Guid categoryId,
+                CategoryManagement categories, CancellationToken cancellationToken) =>
+            {
+                var result = await categories.DeleteAsync(catalogId, categoryId, cancellationToken);
+                return result.Status == OperationStatus.Ok ? Results.NoContent() : ToHttp(result);
+            })
+            .WithName("DeleteCategory")
+            .WithSummary("Delete a category without children (administrators only)")
+            .WithDescription("The category's asset assignments are removed with it; the assets are not changed. A category with children is refused with 409.")
+            .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
@@ -163,6 +238,7 @@ internal static class CatalogEndpoints
         OperationStatus.Forbidden => Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: result.Error),
         OperationStatus.NotFound => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: result.Error),
         OperationStatus.Conflict => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: result.Error),
+        OperationStatus.PreconditionFailed => Results.Problem(statusCode: StatusCodes.Status412PreconditionFailed, title: result.Error),
         _ => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: result.Error),
     };
 }
