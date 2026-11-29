@@ -17,5 +17,5 @@ EXPOSE 8080
 LABEL org.opencontainers.image.source="https://github.com/mycaravam-crypto/zirrus" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="zirrus-renderer"
-HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=6 CMD ["dotnet", "/app/Zirrus.Renderer.dll", "--healthcheck"]
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --start-interval=2s --retries=6 CMD ["dotnet", "/app/Zirrus.Renderer.dll", "--healthcheck"]
 ENTRYPOINT ["dotnet", "/app/Zirrus.Renderer.dll"]

@@ -23,5 +23,5 @@ LABEL org.opencontainers.image.source="https://github.com/mycaravam-crypto/zirru
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="zirrus-worker"
 # No shell in the image: the app probes its own readiness endpoint (HostingExtensions).
-HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=6 CMD ["dotnet", "/app/Zirrus.Worker.dll", "--healthcheck"]
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --start-interval=2s --retries=6 CMD ["dotnet", "/app/Zirrus.Worker.dll", "--healthcheck"]
 ENTRYPOINT ["dotnet", "/app/Zirrus.Worker.dll"]
