@@ -61,17 +61,19 @@ public sealed class PostgresFixture : IAsyncLifetime
             {
                 await CreateTemplateAsync();
             }
-
-            // Serialized: copying a template fails while another session is connected to it.
-            _adminConnectionString = _sharedAdminConnectionString;
-            await using var admin = new NpgsqlConnection(_adminConnectionString);
-            await admin.OpenAsync();
-            await using var create = new NpgsqlCommand($"CREATE DATABASE \"{_databaseName}\" TEMPLATE \"{_templateName}\"", admin);
-            await create.ExecuteNonQueryAsync();
         }
         finally
         {
             ServerLock.Release();
+        }
+
+        // Copies of one template may run concurrently; nothing stays connected to the template itself.
+        _adminConnectionString = _sharedAdminConnectionString;
+        await using (var admin = new NpgsqlConnection(_adminConnectionString))
+        {
+            await admin.OpenAsync();
+            await using var create = new NpgsqlCommand($"CREATE DATABASE \"{_databaseName}\" TEMPLATE \"{_templateName}\"", admin);
+            await create.ExecuteNonQueryAsync();
         }
 
         ConnectionString = new NpgsqlConnectionStringBuilder(_adminConnectionString) { Database = _databaseName }.ConnectionString;

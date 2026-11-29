@@ -29,6 +29,11 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with: { global-json-file: global.json }
+      - name: Pull the integration-test images in the background (Testcontainers uses them after the build)
+        run: |
+          for image in $(grep -ohP 'private const string Image = "\K[^"]+' tests/Zirrus.Api.Tests/*.cs | sort -u); do
+            nohup docker pull -q "$image" >> "$RUNNER_TEMP/test-image-pull.log" 2>&1 &
+          done
       - name: Restore (locked)
         run: dotnet restore Zirrus.slnx --locked-mode
       - name: Build (warnings as errors; regenerates the OpenAPI document)
@@ -44,23 +49,7 @@ jobs:
           --coverlet-include '[Zirrus.Domain]*' --coverlet-include '[Zirrus.Application]*'
           --coverlet-threshold 80 --coverlet-threshold-type branch
       - name: Integration tests (PostgreSQL 18 via Testcontainers)
-        run: |
-          # TEMPORARY diagnostics: container lifetimes and per-test times
-          docker events --filter type=container --format '{{.TimeNano}} {{.Action}} {{.Actor.Attributes.image}}' > "$RUNNER_TEMP/events.txt" &
-          start=$(date +%s%N)
-          dotnet test --project tests/Zirrus.Api.Tests -c Release --no-build --coverlet --coverlet-output-format cobertura --output detailed
-          kill %1 || true
-          python3 - "$start" "$RUNNER_TEMP/events.txt" <<'PY'
-          import sys, collections
-          t0 = int(sys.argv[1]); seen = collections.defaultdict(dict)
-          for line in open(sys.argv[2]):
-              ts, status, image = line.split(" ", 2)
-              key = (image.strip(), status.split(":")[0])
-              seen[key].setdefault("n", 0); seen[key]["n"] += 1
-              seen[key].setdefault("first", (int(ts) - t0) / 1e9); seen[key]["last"] = (int(ts) - t0) / 1e9
-          for (image, status), v in sorted(seen.items(), key=lambda kv: kv[1]["first"]):
-              print(f"{image[:40]:40} {status:15} n={v['n']:3} first={v['first']:6.1f}s last={v['last']:6.1f}s")
-          PY
+        run: dotnet test --project tests/Zirrus.Api.Tests -c Release --no-build --coverlet --coverlet-output-format cobertura
       - name: Upload coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
