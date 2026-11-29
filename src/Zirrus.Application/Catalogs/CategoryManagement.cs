@@ -31,6 +31,34 @@ public interface ICategoryStore
 
     /// <summary>Removes an assignment if it exists (idempotent).</summary>
     Task UnassignAsync(Guid catalogId, Guid assetId, Guid categoryId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Saves a renamed or moved category. Moves are serialized per catalog and refused when the new
+    /// parent is the category itself or one of its descendants.
+    /// </summary>
+    Task<CategoryWrite> UpdateAsync(Category category, CancellationToken cancellationToken);
+
+    /// <summary>Deletes a leaf category and its asset assignments; refused while it has children.</summary>
+    Task<CategoryWrite> DeleteAsync(Category category, CancellationToken cancellationToken);
+}
+
+/// <summary>Outcome of a category update or deletion.</summary>
+public enum CategoryWrite
+{
+    /// <summary>Saved.</summary>
+    Done,
+
+    /// <summary>The category no longer exists.</summary>
+    NotFound,
+
+    /// <summary>A sibling already has this name.</summary>
+    NameTaken,
+
+    /// <summary>The new parent is the category or one of its descendants.</summary>
+    Cycle,
+
+    /// <summary>The category still has children.</summary>
+    HasChildren,
 }
 
 /// <summary>Category tree node returned to clients.</summary>
@@ -102,6 +130,44 @@ public sealed class CategoryManagement(ICategoryStore store, CatalogAccess acces
         return await store.TryAddAsync(category, cancellationToken)
             ? OperationResult.Ok(ToDetails(category))
             : OperationResult.Fail<CategoryDetails>(OperationStatus.Conflict, "A sibling category with this name exists.");
+    }
+
+    /// <summary>Renames a category (administrators); names stay unique among siblings.</summary>
+    public Task<OperationResult<CategoryDetails>> RenameAsync(Guid catalogId, Guid categoryId, string name, CancellationToken cancellationToken) =>
+        ChangeAsync(catalogId, categoryId, AuditActions.CategoryRename, (category, _) =>
+        {
+            category.Rename(name);
+            return Task.FromResult<string?>(null);
+        }, cancellationToken);
+
+    /// <summary>Moves a category under another node of the catalog, or to the root (administrators); never creates a cycle.</summary>
+    public Task<OperationResult<CategoryDetails>> MoveAsync(Guid catalogId, Guid categoryId, Guid? parentId, CancellationToken cancellationToken) =>
+        ChangeAsync(catalogId, categoryId, AuditActions.CategoryMove, async (category, ct) =>
+        {
+            Category? parent = null;
+            if (parentId is { } id && (parent = await store.FindCategoryAsync(organization.Id, catalogId, id, ct)) is null)
+            {
+                return "Parent category not found.";
+            }
+
+            category.MoveUnder(parent);
+            return null;
+        }, cancellationToken);
+
+    /// <summary>
+    /// Deletes a category without children (administrators). Its asset assignments are removed with it;
+    /// the assets themselves are unchanged.
+    /// </summary>
+    public async Task<OperationResult<CategoryDetails>> DeleteAsync(Guid catalogId, Guid categoryId, CancellationToken cancellationToken)
+    {
+        var (category, failure) = await FindForAdminAsync(catalogId, categoryId, cancellationToken);
+        if (category is null)
+        {
+            return failure!;
+        }
+
+        audit.Record(new AuditEntry(AuditActions.CategoryDelete, users.User!.Subject, organization.Id, catalogId, category.Id, $"parent={category.ParentId}"));
+        return ToResult(await store.DeleteAsync(category, cancellationToken), category);
     }
 
     /// <summary>Assigns an active asset to a category; repeated assignments are idempotent.</summary>
@@ -176,6 +242,53 @@ public sealed class CategoryManagement(ICategoryStore store, CatalogAccess acces
         var remaining = await store.ListForAssetAsync(catalogId, assetId, cancellationToken);
         return OperationResult.Ok<IReadOnlyList<CategoryDetails>>(remaining.Select(ToDetails).ToList());
     }
+
+    private async Task<OperationResult<CategoryDetails>> ChangeAsync(Guid catalogId, Guid categoryId, string action,
+        Func<Category, CancellationToken, Task<string?>> change, CancellationToken cancellationToken)
+    {
+        var (category, failure) = await FindForAdminAsync(catalogId, categoryId, cancellationToken);
+        if (category is null)
+        {
+            return failure!;
+        }
+
+        try
+        {
+            if (await change(category, cancellationToken) is { } notFound)
+            {
+                return OperationResult.Fail<CategoryDetails>(OperationStatus.NotFound, notFound);
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            return OperationResult.Fail<CategoryDetails>(OperationStatus.Invalid, ex.Message);
+        }
+
+        audit.Record(new AuditEntry(action, users.User!.Subject, organization.Id, catalogId, category.Id, $"parent={category.ParentId}"));
+        return ToResult(await store.UpdateAsync(category, cancellationToken), category);
+    }
+
+    private async Task<(Category? Category, OperationResult<CategoryDetails>? Failure)> FindForAdminAsync(Guid catalogId, Guid categoryId, CancellationToken cancellationToken)
+    {
+        if (users.User is not { IsOrganizationAdmin: true })
+        {
+            return (null, OperationResult.Fail<CategoryDetails>(OperationStatus.Forbidden, "Only administrators can change categories."));
+        }
+
+        var category = await store.FindCategoryAsync(organization.Id, catalogId, categoryId, cancellationToken);
+        return category is null
+            ? (null, OperationResult.Fail<CategoryDetails>(OperationStatus.NotFound, "Category not found."))
+            : (category, null);
+    }
+
+    private static OperationResult<CategoryDetails> ToResult(CategoryWrite write, Category category) => write switch
+    {
+        CategoryWrite.Done => OperationResult.Ok(ToDetails(category)),
+        CategoryWrite.NameTaken => OperationResult.Fail<CategoryDetails>(OperationStatus.Conflict, "A sibling category with this name exists."),
+        CategoryWrite.Cycle => OperationResult.Fail<CategoryDetails>(OperationStatus.Conflict, "A category cannot be moved under one of its descendants."),
+        CategoryWrite.HasChildren => OperationResult.Fail<CategoryDetails>(OperationStatus.Conflict, "Delete or move the child categories first."),
+        _ => OperationResult.Fail<CategoryDetails>(OperationStatus.NotFound, "Category not found."),
+    };
 
     private static CategoryDetails ToDetails(Category category) => new(category.Id, category.ParentId, category.Name);
 }

@@ -78,4 +78,90 @@ internal sealed class CategoryStore(ZirrusDbContext db) : ICategoryStore
         await db.SaveChangesAsync(cancellationToken); // the staged audit entry commits with the removal
         await transaction.CommitAsync(cancellationToken);
     }
+
+    /// <inheritdoc />
+    public async Task<CategoryWrite> UpdateAsync(Category category, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await LockCatalogAsync(category.CatalogId, cancellationToken);
+        if (category.ParentId is { } parentId)
+        {
+            // Under the catalog lock no other move can run, so the ancestry read here stays true until commit.
+            var cycle = await db.Database.SqlQuery<bool>($"""
+                WITH RECURSIVE up AS (
+                    SELECT id, parent_id FROM categories WHERE catalog_id = {category.CatalogId} AND id = {parentId}
+                    UNION ALL
+                    SELECT c.id, c.parent_id FROM categories c JOIN up ON c.catalog_id = {category.CatalogId} AND c.id = up.parent_id)
+                SELECT EXISTS (SELECT 1 FROM up WHERE id = {category.Id}) AS "Value"
+                """).SingleAsync(cancellationToken);
+            if (cycle)
+            {
+                db.ChangeTracker.Clear();
+                return CategoryWrite.Cycle;
+            }
+        }
+
+        db.Categories.Update(category);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken); // the staged audit entry commits with the change
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return CategoryWrite.NotFound;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            db.ChangeTracker.Clear();
+            return CategoryWrite.NameTaken;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+        {
+            db.ChangeTracker.Clear();
+            return CategoryWrite.NotFound; // the new parent was deleted meanwhile
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return CategoryWrite.Done;
+    }
+
+    /// <inheritdoc />
+    public async Task<CategoryWrite> DeleteAsync(Category category, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await LockCatalogAsync(category.CatalogId, cancellationToken);
+        if (await db.Categories.AnyAsync(c => c.CatalogId == category.CatalogId && c.ParentId == category.Id, cancellationToken))
+        {
+            db.ChangeTracker.Clear();
+            return CategoryWrite.HasChildren;
+        }
+
+        // Assignments go with the category (ON DELETE CASCADE); the assets are untouched.
+        int deleted;
+        try
+        {
+            deleted = await db.Categories.Where(c => c.CatalogId == category.CatalogId && c.Id == category.Id).ExecuteDeleteAsync(cancellationToken);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            db.ChangeTracker.Clear();
+            return CategoryWrite.HasChildren; // a child was created concurrently
+        }
+
+        if (deleted == 0)
+        {
+            db.ChangeTracker.Clear();
+            return CategoryWrite.NotFound;
+        }
+
+        await db.SaveChangesAsync(cancellationToken); // the staged audit entry commits with the deletion
+        await transaction.CommitAsync(cancellationToken);
+        return CategoryWrite.Done;
+    }
+
+    // Serializes moves and deletions per catalog. NO KEY UPDATE does not block inserts that
+    // reference the catalog (their foreign-key checks take KEY SHARE).
+    private Task<int> LockCatalogAsync(Guid catalogId, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM catalogs WHERE id = {catalogId} FOR NO KEY UPDATE", cancellationToken);
 }

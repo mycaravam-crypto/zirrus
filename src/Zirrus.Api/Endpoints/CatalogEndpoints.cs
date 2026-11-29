@@ -18,6 +18,14 @@ public sealed record SetCatalogMemberRequest(string Role);
 /// <param name="ParentId">Parent category, or null for a root.</param>
 public sealed record CreateCategoryRequest(string Name, Guid? ParentId = null);
 
+/// <summary>Request to rename a category.</summary>
+/// <param name="Name">New display name, unique among siblings.</param>
+public sealed record RenameCategoryRequest(string Name);
+
+/// <summary>Request to move a category.</summary>
+/// <param name="ParentId">New parent in the same catalog, or null to make it a root.</param>
+public sealed record MoveCategoryRequest(Guid? ParentId);
+
 /// <summary>Catalog and role-assignment endpoints.</summary>
 internal static class CatalogEndpoints
 {
@@ -69,6 +77,43 @@ internal static class CatalogEndpoints
             .WithSummary("Create a root or child category (administrators only)")
             .Produces<CategoryDetails>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        admin.MapPut("/{catalogId:guid}/categories/{categoryId:guid}/name", async (Guid catalogId, Guid categoryId, RenameCategoryRequest request,
+                CategoryManagement categories, CancellationToken cancellationToken) =>
+                ToHttp(await categories.RenameAsync(catalogId, categoryId, request.Name, cancellationToken)))
+            .WithName("RenameCategory")
+            .WithSummary("Rename a category (administrators only)")
+            .Produces<CategoryDetails>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        admin.MapPut("/{catalogId:guid}/categories/{categoryId:guid}/parent", async (Guid catalogId, Guid categoryId, MoveCategoryRequest request,
+                CategoryManagement categories, CancellationToken cancellationToken) =>
+                ToHttp(await categories.MoveAsync(catalogId, categoryId, request.ParentId, cancellationToken)))
+            .WithName("MoveCategory")
+            .WithSummary("Move a category under another one, or to the root (administrators only)")
+            .WithDescription("Moving a category under itself or one of its descendants is refused with 409, as is a sibling name clash at the destination.")
+            .Produces<CategoryDetails>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        admin.MapDelete("/{catalogId:guid}/categories/{categoryId:guid}", async (Guid catalogId, Guid categoryId,
+                CategoryManagement categories, CancellationToken cancellationToken) =>
+            {
+                var result = await categories.DeleteAsync(catalogId, categoryId, cancellationToken);
+                return result.Status == OperationStatus.Ok ? Results.NoContent() : ToHttp(result);
+            })
+            .WithName("DeleteCategory")
+            .WithSummary("Delete a category without children (administrators only)")
+            .WithDescription("The category's asset assignments are removed with it; the assets are not changed. A category with children is refused with 409.")
+            .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
