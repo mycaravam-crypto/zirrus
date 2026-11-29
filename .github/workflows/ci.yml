@@ -236,7 +236,8 @@ jobs:
           # is not part of the deployment (an external IdP in production) and takes ~40 s to start.
           destroy() {
             dc rm --stop --force --volumes $(dc config --services | grep -vx keycloak)
-            docker volume rm $(docker volume ls -q --filter label=com.docker.compose.project=zirrus)
+            # By name, not by Compose label: restore.sh creates the blobs volume with plain docker volume create.
+            for volume in $(dc config --volumes); do docker volume rm --force "zirrus_$volume"; done
           }
           psql_as() { dc exec -T -e PGPASSWORD="$2" postgres psql -h localhost -U "$1" -d zirrus -v ON_ERROR_STOP=1 -At -c "$3"; }
           active_before=$(psql_as zirrus "$(cat deploy/secrets/postgres_password)" "SELECT count(*) FROM assets WHERE state = 'Active'")
@@ -267,7 +268,8 @@ jobs:
           # is not part of the deployment (an external IdP in production) and takes ~40 s to start.
           destroy() {
             dc rm --stop --force --volumes $(dc config --services | grep -vx keycloak)
-            docker volume rm $(docker volume ls -q --filter label=com.docker.compose.project=zirrus)
+            # By name, not by Compose label: restore.sh creates the blobs volume with plain docker volume create.
+            for volume in $(dc config --volumes); do docker volume rm --force "zirrus_$volume"; done
           }
           owner() { dc exec -T -e PGPASSWORD="$(cat deploy/secrets/postgres_password)" postgres psql -h localhost -U zirrus -d zirrus -v ON_ERROR_STOP=1 -At -c "$1"; }
           deploy/backup/backup.sh "$RUNNER_TEMP/pre-upgrade"
