@@ -87,6 +87,22 @@
         }
       ],
       "realmRoles": []
+    },
+    {
+      "username": "olga",
+      "enabled": true,
+      "email": "olga@example.test",
+      "emailVerified": true,
+      "firstName": "Olga",
+      "lastName": "Outsider",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "ci-test-only-olga",
+          "temporary": false
+        }
+      ],
+      "realmRoles": []
     }
   ]
 }
