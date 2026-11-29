@@ -15,7 +15,7 @@ Single-host MVP needs private, recoverable original storage without forcing a pr
 - Referenced NAS: avoids copying legacy originals but introduces external permissions, availability and reconciliation complexity.
 
 ## Decision outcome
-Prefer managed filesystem through a storage port. Use opaque keys, quarantine, checksums and authorized streaming. Keep S3 adapter boundary; defer NAS references and binary versions unless #13 requires them. Proposed 30-day purge subject to retention approval.
+Prefer managed filesystem through a storage port. Use opaque keys, quarantine, checksums and authorized streaming. Keep S3 adapter boundary; defer NAS references and binary versions unless #13 requires them. 30-day purge, approved in #67 (2026-11-29).
 
 ## Consequences
 - Lower operational burden; filesystem capacity and backup become explicit constraints.
@@ -28,4 +28,4 @@ Round-trip filesystem and S3-compatible test with checksums, ranges, interrupted
 
 **W3 evidence (#23):** one contract suite runs against both adapters, the filesystem store and the S3 store on SeaweedFS 4.53. It covers SHA-256 round trips, range reads (including unsatisfiable ranges), interrupted and cancelled writes that leave no blob or temporary file, retries, idempotent re-puts, conflicting content, checksum mismatches and idempotent deletes. Report-only reconciliation finds missing blobs, size mismatches, orphan temporary writes, stale transitions and expired leases against PostgreSQL. Viewers see only active assets, and assets being deleted are hidden from everyone.
 
-Still open: duplicate reporting within a catalog arrives with upload in W4 (#24), and the purge after 30 days is subject to the retention decision (W7, #27). Accepted on this evidence; it takes effect when merged with an approving review.
+Still open: duplicate reporting within a catalog arrives with upload in W4 (#24), and the 30-day purge was approved in #67 (2026-11-29). Accepted on this evidence; it takes effect when merged with an approving review.
