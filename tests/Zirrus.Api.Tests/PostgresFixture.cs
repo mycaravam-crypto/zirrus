@@ -19,8 +19,9 @@ namespace Zirrus.Api.Tests;
 
 /// <summary>
 /// Provides a migrated PostgreSQL 18 database and API hosts for integration tests.
-/// Uses Testcontainers by default; set ZIRRUS_TEST_DB to an admin connection string to use an
-/// existing server instead (a fresh database is created per fixture and dropped afterwards).
+/// All fixtures share one server: a Testcontainers PostgreSQL started once per test run, or the
+/// existing server whose admin connection string is in ZIRRUS_TEST_DB. The migrations run once, into a
+/// template database; each fixture gets its own copy (CREATE DATABASE ... TEMPLATE), dropped afterwards.
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
@@ -28,9 +29,16 @@ public sealed class PostgresFixture : IAsyncLifetime
     public static readonly Guid OrganizationId = Guid.Parse("6f0d3d2a-7c1e-4b8e-9a61-1d5c0a7e2b01");
 
     private const string Image = "postgres:18";
+
+    // Shared by every fixture of the test run; guarded by ServerLock. The container is removed by the
+    // Testcontainers resource reaper when the test process exits.
+    private static readonly SemaphoreSlim ServerLock = new(1, 1);
+    private static PostgreSqlContainer? _sharedContainer;
+    private static string? _sharedAdminConnectionString;
+    private static string? _templateName;
+
     private readonly List<IAsyncDisposable> _hosts = [];
     private readonly List<string> _extraDatabases = [];
-    private PostgreSqlContainer? _container;
     private string? _adminConnectionString;
     private string? _databaseName;
 
@@ -45,33 +53,82 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _adminConnectionString = Environment.GetEnvironmentVariable("ZIRRUS_TEST_DB");
-        if (string.IsNullOrEmpty(_adminConnectionString))
+        _databaseName = $"zirrus_test_{Guid.NewGuid():N}";
+        await ServerLock.WaitAsync();
+        try
         {
-            _container = new PostgreSqlBuilder(Image).Build();
-            await _container.StartAsync();
-            ConnectionString = _container.GetConnectionString();
-            _adminConnectionString = ConnectionString;
-        }
-        else
-        {
-            _databaseName = $"zirrus_test_{Guid.NewGuid():N}";
-            await using var admin = new NpgsqlConnection(_adminConnectionString);
-            await admin.OpenAsync();
-            await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{_databaseName}\"", admin))
+            if (_templateName is null)
             {
-                await create.ExecuteNonQueryAsync();
+                await CreateTemplateAsync();
             }
 
-            ConnectionString = new NpgsqlConnectionStringBuilder(_adminConnectionString) { Database = _databaseName }.ConnectionString;
+            // Serialized: copying a template fails while another session is connected to it.
+            _adminConnectionString = _sharedAdminConnectionString;
+            await using var admin = new NpgsqlConnection(_adminConnectionString);
+            await admin.OpenAsync();
+            await using var create = new NpgsqlCommand($"CREATE DATABASE \"{_databaseName}\" TEMPLATE \"{_templateName}\"", admin);
+            await create.ExecuteNonQueryAsync();
+        }
+        finally
+        {
+            ServerLock.Release();
         }
 
-        await using (var db = CreateContext())
+        ConnectionString = new NpgsqlConnectionStringBuilder(_adminConnectionString) { Database = _databaseName }.ConnectionString;
+        Api = CreateApi(headerAuthentication: true);
+    }
+
+    /// <summary>Starts (or connects to) the shared server and migrates the template database once.</summary>
+    private static async Task CreateTemplateAsync()
+    {
+        var adminConnectionString = Environment.GetEnvironmentVariable("ZIRRUS_TEST_DB");
+        if (string.IsNullOrEmpty(adminConnectionString))
+        {
+            _sharedContainer = new PostgreSqlBuilder(Image).Build();
+            await _sharedContainer.StartAsync();
+            adminConnectionString = _sharedContainer.GetConnectionString();
+        }
+
+        var templateName = $"zirrus_template_{Guid.NewGuid():N}";
+        await using (var admin = new NpgsqlConnection(adminConnectionString))
+        {
+            await admin.OpenAsync();
+            await using var create = new NpgsqlCommand($"CREATE DATABASE \"{templateName}\"", admin);
+            await create.ExecuteNonQueryAsync();
+        }
+
+        var templateConnectionString = new NpgsqlConnectionStringBuilder(adminConnectionString) { Database = templateName }.ConnectionString;
+        await using (var db = new ZirrusDbContext(new DbContextOptionsBuilder<ZirrusDbContext>().UseNpgsql(templateConnectionString).Options))
         {
             await db.Database.MigrateAsync();
         }
 
-        Api = CreateApi(headerAuthentication: true);
+        // No pooled connection may stay open on the template, or copying it fails.
+        await using (var pooled = new NpgsqlConnection(templateConnectionString))
+        {
+            NpgsqlConnection.ClearPool(pooled);
+        }
+
+        if (_sharedContainer is null)
+        {
+            // Existing server: drop the template when the test run ends (best effort).
+            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+            {
+                try
+                {
+                    using var admin = new NpgsqlConnection(adminConnectionString);
+                    admin.Open();
+                    using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{templateName}\" WITH (FORCE)", admin);
+                    drop.ExecuteNonQuery();
+                }
+                catch (NpgsqlException)
+                {
+                }
+            };
+        }
+
+        _sharedAdminConnectionString = adminConnectionString;
+        _templateName = templateName;
     }
 
     /// <summary>Blob store root shared by this fixture's API hosts.</summary>
@@ -121,13 +178,13 @@ public sealed class PostgresFixture : IAsyncLifetime
             Directory.Delete(BlobRoot, recursive: true);
         }
 
-        if (_container is not null)
+        if (_databaseName is not null && _adminConnectionString is not null)
         {
-            await _container.DisposeAsync();
-        }
-        else if (_databaseName is not null)
-        {
-            NpgsqlConnection.ClearAllPools();
+            await using (var pooled = new NpgsqlConnection(ConnectionString))
+            {
+                NpgsqlConnection.ClearPool(pooled);
+            }
+
             await using var admin = new NpgsqlConnection(_adminConnectionString);
             await admin.OpenAsync();
             foreach (var name in _extraDatabases.Append(_databaseName))

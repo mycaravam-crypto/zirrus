@@ -46,7 +46,7 @@ jobs:
       - name: Integration tests (PostgreSQL 18 via Testcontainers)
         run: |
           # TEMPORARY diagnostics: container lifetimes and per-test times
-          docker events --filter type=container --format '{{.TimeNano}} {{.Status}} {{.From}}' > "$RUNNER_TEMP/events.txt" &
+          docker events --filter type=container --format '{{.TimeNano}} {{.Action}} {{.Actor.Attributes.image}}' > "$RUNNER_TEMP/events.txt" &
           start=$(date +%s%N)
           dotnet test --project tests/Zirrus.Api.Tests -c Release --no-build --coverlet --coverlet-output-format cobertura --output detailed
           kill %1 || true
