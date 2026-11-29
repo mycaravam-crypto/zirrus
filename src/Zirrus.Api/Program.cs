@@ -28,14 +28,17 @@ app.UseStatusCodePages();
 app.UseAuthentication();
 app.UseMiddleware<DeniedRequestAuditMiddleware>();
 app.UseAuthorization();
+app.Use(Idempotency.BufferKeyedBodies);
 
 app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 app.MapZirrusHealthChecks();
 
-// Every /api route requires a signed-in user and a CSRF token on unsafe methods (security.md).
+// Every /api route requires a signed-in user and a CSRF token on unsafe methods (security.md);
+// unsafe methods accept an Idempotency-Key, checked after the CSRF token.
 var api = app.MapGroup("/api/v1")
     .RequireAuthorization()
-    .AddEndpointFilter(AuthenticationSetup.ValidateAntiforgery);
+    .AddEndpointFilter(AuthenticationSetup.ValidateAntiforgery)
+    .AddEndpointFilter(Idempotency.InvokeAsync);
 app.MapAccountEndpoints(api);
 api.MapCatalogEndpoints();
 api.MapAssetEndpoints();
