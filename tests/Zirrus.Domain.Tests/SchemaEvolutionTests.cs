@@ -33,6 +33,20 @@ public sealed class SchemaEvolutionTests
         Assert.Equal(["tags"], migration.WrappedKeys);
     }
 
+    [Fact]
+    public void Categories_move_only_within_their_catalog()
+    {
+        var root = Category.CreateRoot(Catalog, "Root", Now);
+        var child = Category.CreateChild(root, "Child", Now);
+        var foreign = Category.CreateRoot(Catalog.Create(Guid.NewGuid(), "Archive", Now), "Foreign", Now);
+        Assert.Throws<ArgumentException>(() => child.MoveUnder(child));
+        Assert.Throws<ArgumentException>(() => child.MoveUnder(foreign));
+        child.MoveUnder(null);
+        Assert.Null(child.ParentId);
+        child.Rename(" Renamed ");
+        Assert.Equal("Renamed", child.Name);
+    }
+
     [Theory]
     [InlineData("tags", MetadataFieldType.Text, false)]     // type change
     [InlineData("people", MetadataFieldType.Text, false)]   // multiple to single
