@@ -10,9 +10,10 @@ Run after deploy/backup/restore.sh, against the restored stack through Caddy:
 - A user without a grant in those catalogs sees no catalogs and gets 404 for the assets.
 - Anonymous requests stay unauthorized.
 
-Identity provider data is not part of a ZIRRUS backup (backup-restore.md). In CI, Keycloak is re-imported
-with new user IDs, so earlier catalog grants no longer match; that is why access is checked through the
-organization administrator role and an ungranted user.
+Identity provider data is not part of a ZIRRUS backup (backup-restore.md); in CI, Keycloak keeps running
+through the drill, as an external identity provider would. Access is checked through the organization
+administrator role and olga, a test-realm user that no journey ever grants (erin holds grants from the E2E
+journeys, which the restore brings back).
 """
 import hashlib
 import json
@@ -60,11 +61,12 @@ for catalog in catalogs:
 check("every active original downloads with the recorded SHA-256", verified >= 1 and not mismatched,
       {"verified": verified, "mismatched": mismatched[:5]})
 
-erin, _ = login("erin")
-check("a user without a grant sees no catalogs", erin.get(f"{SITE}/api/v1/catalogs").json() == [])
+olga, _ = login("olga")
+visible = olga.get(f"{SITE}/api/v1/catalogs").json()
+check("a user without a grant sees no catalogs", visible == [], visible)
 if sample:
-    check("a user without a grant gets 404 for a restored asset", erin.get(f"{SITE}{sample}").status_code == 404)
-    check("a user without a grant gets 404 for its content", erin.get(f"{SITE}{sample}/content").status_code == 404)
+    check("a user without a grant gets 404 for a restored asset", olga.get(f"{SITE}{sample}").status_code == 404)
+    check("a user without a grant gets 404 for its content", olga.get(f"{SITE}{sample}/content").status_code == 404)
 
 summary = {"test": "recovery-check", "verifiedOriginals": verified, "checks": results, "pass": all(c["pass"] for c in results)}
 print(json.dumps(summary, indent=1))

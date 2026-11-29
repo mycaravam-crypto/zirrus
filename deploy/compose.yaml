@@ -130,6 +130,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 300s
+      start_interval: 5s # probe every 5 s while starting, so a ready scanner is noticed promptly
     mem_limit: 2g
     restart: unless-stopped
 

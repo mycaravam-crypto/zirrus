@@ -72,7 +72,7 @@ gates = [
     ("Q4", "Restore: 100 % checksums, RPO ≤ 24 h, RTO ≤ 4 h", [check(compose), manual("Timed drill on the reference host (#28)")]),
     ("Q5", "Worker crash and retry give one result per stage", [check(compose)]),
     ("Q6", "WCAG 2.2 AA: zero critical or serious axe findings, keyboard review", [check(compose), manual("Manual keyboard review (#28)")]),
-    ("Q7", "No unresolved release-blocking security findings", [check("supply chain"), check(compose), workflow("dast.yml"), manual("Security review of accepted findings")]),
+    ("Q7", "No unresolved release-blocking security findings", [check("supply chain"), check("images"), check(compose), workflow("dast.yml"), manual("Security review of accepted findings")]),
     ("Q8", "≥ 80 % branch coverage in core modules; critical scenarios pass", [check(backend), check("frontend"), check("check")]),
     ("Q9", "Failed migration recovery keeps access and checksums", [check(compose)]),
     ("Q10", "Audit mutation denied for the app identity; digest mismatch detected", [check(backend), check(compose)]),

@@ -24,4 +24,4 @@ EXPOSE 80 443
 LABEL org.opencontainers.image.source="https://github.com/mycaravam-crypto/zirrus" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="zirrus-web"
-HEALTHCHECK --interval=10s --timeout=3s --retries=6 CMD ["wget", "-q", "-O", "-", "http://127.0.0.1:8081/healthz"]
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --start-interval=1s --retries=6 CMD ["wget", "-q", "-O", "-", "http://127.0.0.1:8081/healthz"]

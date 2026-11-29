@@ -8,7 +8,7 @@ import re
 import requests
 
 SITE = "http://localhost"
-USERS = {"alice": "ci-test-only-alice", "erin": "ci-test-only-erin"}
+USERS = {"alice": "ci-test-only-alice", "erin": "ci-test-only-erin", "olga": "ci-test-only-olga"}
 results = []
 
 
