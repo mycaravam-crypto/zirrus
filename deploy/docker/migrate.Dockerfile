@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # One-off migration container (ADR 0005): a self-contained EF Core migration bundle.
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff AS build
 WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig dotnet-tools.json ./
 COPY src/ src/
@@ -8,7 +8,7 @@ RUN dotnet tool restore && dotnet restore src/Zirrus.Infrastructure/Zirrus.Infra
 RUN dotnet ef migrations bundle -p src/Zirrus.Infrastructure -s src/Zirrus.Infrastructure \
       --self-contained -r linux-x64 -o /out/efbundle
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled@sha256:2bb1d484500b032aaafb75e876ffbea135b969d6259cacfcbf18a793e5d6e6ec
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled@sha256:94c2820a626d5a8876513635b853b2321eed41db1113aeb561b17abba8541ef6
 WORKDIR /app
 COPY --from=build /out/efbundle ./efbundle
 # The single-file bundle extracts its native libraries (SkiaSharp, via Zirrus.Infrastructure) at
