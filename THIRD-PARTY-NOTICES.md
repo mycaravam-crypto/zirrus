@@ -21,7 +21,7 @@ Embedded metadata is read by first-party code; MetadataExtractor and XmpCore are
 | .NET chiseled base images (Ubuntu packages) | MIT (images); package licenses per SBOM | `mcr.microsoft.com/dotnet/*`, pinned by digest |
 | Caddy | Apache-2.0 | Reverse proxy and static file server in the `web` image |
 | PostgreSQL | PostgreSQL License | Official `postgres` image, unmodified |
-| ClamAV | GPL-2.0 | Official `clamav/clamav` image, unmodified, run as a separate service reached over the clamd TCP protocol; ZIRRUS links no ClamAV code. Source: https://github.com/Cisco-Talos/clamav |
+| ClamAV | GPL-2.0 | Official digest-pinned `clamav/clamav` base with Alpine package security updates applied locally (not published by the ZIRRUS release workflow), run as a separate service reached over the clamd TCP protocol; ZIRRUS links no ClamAV code. Source: https://github.com/Cisco-Talos/clamav |
 
 ## Build and test tools (not shipped)
 Node.js, pnpm, TypeScript, Vite, Vitest, Testing Library, Playwright, axe-core, xUnit, Testcontainers, SeaweedFS, Keycloak (test realm), Trivy, ZAP, CycloneDX tools and DocWizz are used only to build and test ZIRRUS and are not part of the release images.
