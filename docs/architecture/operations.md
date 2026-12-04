@@ -11,7 +11,7 @@ Issue #28 (W8). Day-to-day operation of a ZIRRUS Compose deployment: installing,
    - `ZIRRUS_IDP_ORIGIN`: the identity provider's origin, used by the Content Security Policy.
    - `ZIRRUS_IMAGE_PREFIX=ghcr.io/<owner>/` and `ZIRRUS_VERSION=<version>` to run published images.
    - `Retention__SoftDeletedAssets` is `30.00:00:00` in `compose.yaml` (approved in #67); soft-deleted assets are purged 30 days after deletion.
-5. **Start:** `docker compose -f deploy/compose.yaml pull` then `docker compose -f deploy/compose.yaml up -d --no-build --wait`. Migrations run in the one-off `migrate` container; `db-roles` sets the application login.
+5. **Start:** `docker compose -f deploy/compose.yaml pull api worker migrate renderer web postgres db-roles`, then `docker compose -f deploy/compose.yaml build --no-cache clamav` and `docker compose -f deploy/compose.yaml up -d --no-build --wait`. Migrations run in the one-off `migrate` container; `db-roles` sets the application login.
 6. **Check:** every container reports healthy (`docker compose ps`); `https://<site>/` serves the app and `/api/v1/catalogs` answers 401 without a session; an administrator can sign in.
 7. **Schedule:** the daily backup and its off-host copy ([backup-restore.md](backup-restore.md#running-a-backup)), and the off-host copy of exported audit digests.
 
@@ -19,7 +19,7 @@ Issue #28 (W8). Day-to-day operation of a ZIRRUS Compose deployment: installing,
 1. Read the release notes and any migration notes for every version you skip.
 2. Run a backup and keep it until the new version has run for a day ([backup-restore.md](backup-restore.md#failed-migration-recovery)).
 3. Run `deploy/init-secrets.sh` again: it only adds secrets that newer versions need.
-4. Set `ZIRRUS_VERSION` to the new version, then `pull` and `up -d --no-build --wait`. The `migrate` container applies new migrations before the API and worker start.
+4. Set `ZIRRUS_VERSION` to the new version, then repeat the pull, scanner build and startup commands from the first installation. The `migrate` container applies new migrations before the API and worker start.
 5. Repeat the checks from the first installation, and watch the logs for an hour.
 
 ## Rolling back
