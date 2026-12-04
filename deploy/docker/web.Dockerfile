@@ -14,6 +14,8 @@ COPY packages/api-client/ packages/api-client/
 RUN pnpm --filter @zirrus/web build
 
 FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+# Apply Alpine security patches at build time; keep the base image digest pinned.
+RUN apk upgrade --no-cache
 # Run as an unprivileged user; Compose sets net.ipv4.ip_unprivileged_port_start=80 so it can bind 80/443.
 RUN addgroup -S caddy && adduser -S -G caddy -H caddy \
  && mkdir -p /data /config && chown -R caddy:caddy /data /config
