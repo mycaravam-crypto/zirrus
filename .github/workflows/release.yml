@@ -68,7 +68,8 @@ jobs:
         run: |
           set -euo pipefail
           deploy/init-secrets.sh  # throwaway secrets so Compose can resolve the file; never published
-          for image in $(docker compose -f deploy/compose.yaml config --images | grep -v '^ghcr.io/' | sort -u); do docker pull -q "$image"; done
+          docker compose -f deploy/compose.yaml build clamav
+          docker compose -f deploy/compose.yaml pull --ignore-buildable --quiet
           tools/ci/scan-images.sh
       - name: Container image SBOMs
         run: tools/ci/image-sboms.sh image-sbom && tar -czf image-sbom.tar.gz image-sbom
