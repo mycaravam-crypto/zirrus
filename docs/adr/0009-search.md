@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-26
 issue: https://github.com/mycaravam-crypto/zirrus/issues/6
 ---
@@ -25,4 +25,4 @@ Use PostgreSQL FTS and indexed filters. Apply authorization before results, coun
 ## Acceptance evidence
 Benchmark Q1 with seeded corpus, mixed grants, cold/warm cache and concurrent clients; inspect plans and verify no unauthorized result/count. See [search design](../architecture/data-storage-search.md#search) and [quality gates](../architecture/quality-mvp-roadmap.md).
 
-Historical Q1/Q3 evidence: [search benchmark](../architecture/search-benchmark.md) records 100,000 assets, 10 concurrent users, keyword p95 170 ms, filter p95 35 ms and no unauthorized responses. Current release evidence remains in #28; formal ADR review pending.
+Historical Q1/Q3 evidence: [search benchmark](../architecture/search-benchmark.md) records 100,000 assets, 10 concurrent users, keyword p95 170 ms, filter p95 35 ms and no unauthorized responses. Development decision approved by the repository owner on 2026-12-07 following #94; current release evidence remains in #28.
