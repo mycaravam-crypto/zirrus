@@ -8,6 +8,7 @@ using Zirrus.Application.Audit;
 using Zirrus.Domain.Assets;
 using Zirrus.Domain.Catalogs;
 using Zirrus.Infrastructure.Audit;
+using Zirrus.Infrastructure.Persistence;
 
 namespace Zirrus.Api.Tests;
 
@@ -19,7 +20,7 @@ namespace Zirrus.Api.Tests;
 /// <param name="fixture">Database and API.</param>
 public sealed class AuditTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>
 {
-    private const string AppPassword = "test-only-app-password";
+    internal const string AppPassword = "test-only-app-password";
 
     /// <summary>Writes through the API leave one audit record each, with actor, catalog and resource.</summary>
     [Fact]
@@ -173,6 +174,15 @@ public sealed class AuditTests(PostgresFixture fixture) : IClassFixture<Postgres
             VALUES ('{Guid.NewGuid()}', '{PostgresFixture.OrganizationId}', 'app', 'test.insert', 'success', now(), 'c')
             """);
         Assert.True(await Scalar<long>(app, "SELECT count(*) FROM audit_events") >= 2);
+        Assert.True(await Scalar<bool>(app,
+            "SELECT has_column_privilege(current_user, 'audit_purged_events', 'seq', 'SELECT')"));
+        Assert.False(await Scalar<bool>(app,
+            "SELECT has_column_privilege(current_user, 'audit_purged_events', 'event_id', 'SELECT')"));
+        Assert.False(await Scalar<bool>(app,
+            "SELECT has_column_privilege(current_user, 'audit_purged_events', 'purged_at', 'SELECT')"));
+        Assert.False(await Scalar<bool>(app,
+            "SELECT has_table_privilege(current_user, 'audit_purged_events', 'SELECT')"));
+        await Execute(app, "SELECT seq FROM audit_purged_events");
         Assert.Equal(1, await ExecuteCount(app, $"UPDATE assets SET updated_at = now() WHERE id = '{asset.Id}'"));
 
         foreach (var sql in new[]
@@ -182,6 +192,13 @@ public sealed class AuditTests(PostgresFixture fixture) : IClassFixture<Postgres
             "TRUNCATE audit_events",
             "DELETE FROM audit_digests",
             "SELECT audit_purge(now())",
+            "SELECT event_id FROM audit_purged_events",
+            "SELECT purged_at FROM audit_purged_events",
+            "SELECT * FROM audit_purged_events",
+            "INSERT INTO audit_purged_events (seq, event_id, purged_at) VALUES (-1, gen_random_uuid(), now())",
+            "UPDATE audit_purged_events SET purged_at = now()",
+            "DELETE FROM audit_purged_events",
+            "TRUNCATE audit_purged_events",
             "DELETE FROM \"__EFMigrationsHistory\"",
             "DROP TABLE audit_events",
             "CREATE SCHEMA audit_probe",
@@ -478,6 +495,75 @@ public sealed class AuditDigestTests(PostgresFixture fixture) : IClassFixture<Po
         await using var db = fixture.CreateContext();
         Assert.Equal(1, await db.Set<AuditEvent>().CountAsync(e => e.Id == old, Api.Ct));
         Assert.Equal(DigestStatus.Valid, Assert.Single(await digests.VerifyAsync(1, Api.Ct)).Status);
+    }
+
+    /// <summary>The restricted worker identity can seal and verify both retained and purged events.</summary>
+    [Fact]
+    public async Task Application_role_verifies_retained_and_purged_digests()
+    {
+        await using var owner = new NpgsqlConnection(fixture.ConnectionString);
+        await owner.OpenAsync(Api.Ct);
+        await AuditTests.Execute(owner, $"ALTER ROLE zirrus_app WITH LOGIN PASSWORD '{AuditTests.AppPassword}'");
+        var connectionString = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
+        {
+            Username = "zirrus_app",
+            Password = AuditTests.AppPassword,
+        }.ConnectionString;
+        await using var db = new ZirrusDbContext(new DbContextOptionsBuilder<ZirrusDbContext>().UseNpgsql(connectionString).Options);
+        var digests = new AuditDigests(db, Options.Create(new AuditDigestOptions
+        {
+            DigestKey = Convert.ToBase64String(Enumerable.Range(0, 32).Select(i => (byte)i).ToArray()),
+        }), new AuditTests.FixedTime(DateTimeOffset.UtcNow.AddHours(1)));
+
+        await AuditTests.InsertEventAsync(fixture, DateTimeOffset.UtcNow.AddDays(-400));
+        Assert.NotNull(await digests.SealAsync(Api.Ct));
+        Assert.Equal(DigestStatus.Valid, Assert.Single(await digests.VerifyAsync(1, Api.Ct)).Status);
+        await AuditTests.Execute(owner, "SELECT audit_purge(now() - interval '365 days')");
+        Assert.Equal(DigestStatus.Purged, Assert.Single(await digests.VerifyAsync(1, Api.Ct)).Status);
+    }
+
+    /// <summary>Purged digests still require their signature and available chain link.</summary>
+    [Theory]
+    [InlineData("hmac")]
+    [InlineData("previous_sha256")]
+    public async Task Purged_digests_detect_changed_signature_or_chain(string column)
+    {
+        var digests = Digests(DateTimeOffset.UtcNow.AddHours(1));
+        await AuditTests.InsertEventAsync(fixture, DateTimeOffset.UtcNow.AddDays(-401));
+        Assert.NotNull(await digests.SealAsync(Api.Ct));
+        await AuditTests.InsertEventAsync(fixture, DateTimeOffset.UtcNow.AddDays(-400));
+        var target = await digests.SealAsync(Api.Ct);
+        Assert.NotNull(target);
+        await using var owner = new NpgsqlConnection(fixture.ConnectionString);
+        await owner.OpenAsync(Api.Ct);
+        await AuditTests.Execute(owner, "SELECT audit_purge(now() - interval '365 days')");
+        Assert.Equal(DigestStatus.Purged, Assert.Single(await digests.VerifyAsync(1, Api.Ct)).Status);
+        await AuditTests.Execute(owner, $"""
+            ALTER TABLE audit_digests DISABLE TRIGGER audit_digests_append_only;
+            UPDATE audit_digests SET {column} = repeat('f', 64) WHERE id = '{target.Id}';
+            ALTER TABLE audit_digests ENABLE TRIGGER audit_digests_append_only;
+            """);
+        Assert.Equal(DigestStatus.Mismatch, Assert.Single(await digests.VerifyAsync(1, Api.Ct)).Status);
+    }
+
+    /// <summary>Partial purge evidence must not hide a surviving event.</summary>
+    [Fact]
+    public async Task Unexpected_partial_purge_is_a_mismatch()
+    {
+        var digests = Digests(DateTimeOffset.UtcNow.AddHours(1));
+        var removed = await AuditTests.InsertEventAsync(fixture, DateTimeOffset.UtcNow.AddDays(-400));
+        await AuditTests.InsertEventAsync(fixture, DateTimeOffset.UtcNow.AddMinutes(-10));
+        Assert.NotNull(await digests.SealAsync(Api.Ct));
+        await using var owner = new NpgsqlConnection(fixture.ConnectionString);
+        await owner.OpenAsync(Api.Ct);
+        await AuditTests.Execute(owner, $"""
+            INSERT INTO audit_purged_events (seq, event_id, purged_at)
+                SELECT seq, id, now() FROM audit_events WHERE id = '{removed}';
+            ALTER TABLE audit_events DISABLE TRIGGER audit_events_append_only;
+            DELETE FROM audit_events WHERE id = '{removed}';
+            ALTER TABLE audit_events ENABLE TRIGGER audit_events_append_only;
+            """);
+        Assert.Equal(DigestStatus.Mismatch, Assert.Single(await digests.VerifyAsync(1, Api.Ct)).Status);
     }
 
     private AuditDigests Digests(DateTimeOffset now, string? key = null) =>
