@@ -61,7 +61,7 @@ Specific cases:
 - **Backups:** the API is stopped while a backup runs; the scripts cover the filesystem store, not S3; the timed reference-host drill (Q4) is still open (#28).
 - **Formats:** JPEG, PNG and WebP up to 100 MiB and 50 megapixels. Embedded metadata covers the MVP field set and is not yet validated against real camera and agency files (#59).
 - **Audit:** digests are verified with one key at a time; there is no offline verifier; the trail is not tamper-proof against someone holding both the database owner account and the digest key ([trust boundary](audit-operations.md#trust-boundary)).
-- **Retention:** soft-deleted assets are purged after 30 days; audit retention stays manual until its period is approved (#67).
+- **Retention:** development defaults and manual audit maintenance are in [audit operations](audit-operations.md#retention); backup expiry is in [backup and restore](backup-restore.md). Production policy and operational checks remain in #28.
 - **Web security:** the Content Security Policy allows inline styles because the UI library injects them at runtime; scripts are restricted to the site.
 - **Out of MVP scope:** versioning, workflows, referenced NAS assets, multi-tenancy, public portals, AI tagging and Cumulus import (#57).
 

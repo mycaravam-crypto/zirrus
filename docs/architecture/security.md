@@ -48,7 +48,7 @@ All ungranted catalogs are denied except for the organization administrator. Tes
   - a fully expired digest range is purged as a unit, while a range containing any unexpired event remains intact and verifiable;
   - authenticated 403 and resource-hiding 404 responses are audited without request payloads.
 - **Content:** no secrets, raw tokens or unnecessary personal data. Protect logs and define incident access.
-- **Retention:** 30 days for soft-deleted originals, approved 2026-11-29 (#67 decision 1); 180 days for audit is still a proposal (#67 decision 2). The asset purge (`asset.purge`) runs only once `Retention:SoftDeletedAssets` is set ([data-storage-search.md](data-storage-search.md#deletion-and-purge)). Confirm policy and legal basis; document deletion requests.
+- **Retention:** 30 days for soft-deleted originals, approved 2026-11-29 (#67 decision 1); 180 days for audit is approved for development only (#67, 2026-12-07), with manual maintenance as specified in audit-operations.md. The asset purge (`asset.purge`) runs only once `Retention:SoftDeletedAssets` is set ([data-storage-search.md](data-storage-search.md#deletion-and-purge)). Production policy, legal basis and holds require controller approval in #28; document deletion requests.
 - **Operations:** key handling and rotation, digest export, retention runs, failure behavior, incident response and the trust boundary are in [audit-operations.md](audit-operations.md).
 
 Baseline controls: TLS, secrets outside source, patching and SBOM; no public storage endpoints.

@@ -34,7 +34,7 @@ tar -C /srv/backups -cf - zirrus-20261128T0200Z | age -r "$BACKUP_RECIPIENT" > z
 
 - **Keys:** the private key that decrypts backups lives in the organization's vault, not on the host and never with the backups. Record who can recover it; test recovery with each restore drill.
 - **Storage:** an off-host location the ZIRRUS host cannot delete from (object storage with versioning or retention lock, or a separate backup server).
-- **Retention:** keep backups no longer than the approved audit and asset retention plus one backup cycle; older backups still contain purged assets and audit events (#49, [audit-operations.md](audit-operations.md#retention)).
+- **Retention:** development baseline (#67, approved 2026-12-07): keep up to 30 daily recovery points, maximum age 31 days for mixed database/asset backups, including off-host copies. Older backups can contain purged assets and events. Production expiry, separate audit-only export retention and authorized legal holds require approval in #28; a hold is a documented exception, not an automatic deletion. Digests do not replace full audit event payloads.
 
 ## Restoring
 Restore into a fresh deployment: a new host, or the same host after `docker compose down -v` once you are sure the old data is not needed.
@@ -46,7 +46,7 @@ Restore into a fresh deployment: a new host, or the same host after `docker comp
    - restores the database (creating the `zirrus_app` role first, since roles are not part of a database dump) and the asset store;
    - verifies every original's and rendition's SHA-256, the asset and audit event counts, and that the restored database produces the same manifest;
    - starts the stack: migrations run and `db-roles` sets the application login, as on any deployment.
-4. After the restore: pending jobs resume from the restored queue; reconciliation reports anything still inconsistent. Missing renditions can be rebuilt by retrying the asset.
+4. After the restore: keep the instance isolated from normal access until authorized deletion/retention reconciliation has addressed expired or deleted data reintroduced by the backup. Pending jobs resume from the restored queue; reconciliation reports anything still inconsistent. Missing renditions can be rebuilt by retrying the asset.
 5. Record the duration the script prints and the data-loss window (time of the incident minus `startedAt`) as Q4 evidence.
 
 ## Failed migration recovery
