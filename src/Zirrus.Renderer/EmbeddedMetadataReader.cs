@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 using Zirrus.Application.Ingestion;
@@ -19,6 +21,8 @@ internal sealed class EmbeddedMetadataReader
     private static readonly XNamespace Photoshop = "http://ns.adobe.com/photoshop/1.0/";
     private static readonly XNamespace Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
     private readonly Dictionary<string, JsonNode?> _values = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _priorities = new(StringComparer.Ordinal);
+    private int _priority;
 
     public async Task<AssetMetadata?> ExtractAsync(Stream source, CancellationToken cancellationToken)
     {
@@ -173,6 +177,7 @@ internal sealed class EmbeddedMetadataReader
 
     private void ReadTiff(byte[] tiff)
     {
+        _priority = 1;
         if (tiff.Length < 8) return;
         var little = tiff.AsSpan(0, 2).SequenceEqual("II"u8);
         if (!little && !tiff.AsSpan(0, 2).SequenceEqual("MM"u8)) return;
@@ -187,7 +192,7 @@ internal sealed class EmbeddedMetadataReader
             if (tag == 0x010e) Set("title", ReadAscii(type, count, valueOffset, inline));
             if (tag == 0x013b) Set("creator", ReadAscii(type, count, valueOffset, inline));
             if (tag == 0x8298) Set("copyright", ReadAscii(type, count, valueOffset, inline));
-            if (tag == 0x0132) Set("capture_date", ReadAscii(type, count, valueOffset, inline));
+            if (tag == 0x0132) SetExifDate(ReadAscii(type, count, valueOffset, inline));
             if (tag == 0x8769) exif = checked((int)valueOffset);
             if (tag == 0x8825) gps = checked((int)valueOffset);
         });
@@ -195,10 +200,15 @@ internal sealed class EmbeddedMetadataReader
         {
             ReadIfd(exif, (tag, type, count, valueOffset, inline) =>
             {
-                if (tag == 0x9003 || tag == 0x9004) Set("capture_date", ReadAscii(type, count, valueOffset, inline));
+                if (tag == 0x9003 || tag == 0x9004)
+                {
+                    _priority = tag == 0x9003 ? 3 : 2;
+                    SetExifDate(ReadAscii(type, count, valueOffset, inline));
+                }
             });
         }
 
+        _priority = 1;
         if (gps > 0) ReadGps(gps);
 
         void ReadIfd(int start, Action<ushort, ushort, uint, uint, int> visit)
@@ -247,20 +257,23 @@ internal sealed class EmbeddedMetadataReader
                     {
                         var numerator = U32(at);
                         var denominator = U32(at + 4);
-                        return denominator == 0 ? 0 : numerator / (double)denominator;
+                        return denominator == 0 ? double.NaN : numerator / (double)denominator;
                     }
 
                     var degrees = Rational(p);
                     var minutes = Rational(p + 8);
                     var seconds = Rational(p + 16);
+                    var max = tag == 2 ? 90 : 180;
                     var coordinate = degrees + minutes / 60 + seconds / 3600;
+                    if (!double.IsFinite(coordinate) || minutes >= 60 || seconds >= 60 || coordinate > max) return;
                     if (tag == 2) lat = coordinate; else lon = coordinate;
                 }
             });
-            if (lat is { } latitude && latRef == "S") lat = -latitude;
-            if (lon is { } longitude && lonRef == "W") lon = -longitude;
-            if (lat is { } finalLat) Set("gps_latitude", finalLat);
-            if (lon is { } finalLon) Set("gps_longitude", finalLon);
+            if (lat is { } latitude && lon is { } longitude && latRef is "N" or "S" && lonRef is "E" or "W")
+            {
+                Set("gps_latitude", latRef == "S" ? -latitude : latitude);
+                Set("gps_longitude", lonRef == "W" ? -longitude : longitude);
+            }
         }
     }
 
@@ -286,8 +299,11 @@ internal sealed class EmbeddedMetadataReader
 
     private void ReadIptc(ReadOnlySpan<byte> data)
     {
+        _priority = 4;
         var offset = 0;
         var keywords = new List<string>();
+        var records = new List<(byte Record, byte Dataset, int Offset, int Length)>();
+        var utf8 = false;
         while (offset + 5 <= data.Length)
         {
             if (data[offset++] != 0x1c) break;
@@ -303,15 +319,27 @@ internal sealed class EmbeddedMetadataReader
                 for (var i = 0; i < bytes; i++) length = checked((length << 8) | data[offset++]);
             }
 
-            if (offset + length > data.Length) break;
-            var value = Encoding.Latin1.GetString(data.Slice(offset, length)).Trim();
+            if (length < 0 || length > data.Length - offset) break;
+            if (record == 1 && dataset == 90 && data.Slice(offset, length).SequenceEqual("\u001b%G"u8)) utf8 = true;
+            records.Add((record, dataset, offset, length));
             offset += length;
-            if (record != 2 || value.Length == 0) continue;
-            switch (dataset)
+        }
+
+        // The coded character set may occur after descriptive records.
+        var encoding = utf8 ? new UTF8Encoding(false, true) : Encoding.Latin1;
+        foreach (var item in records)
+        {
+            if (item.Record != 2) continue;
+            var value = encoding.GetString(data.Slice(item.Offset, item.Length)).Trim();
+            if (value.Length == 0) continue;
+            switch (item.Dataset)
             {
                 case 5: Set("title", value); break;
                 case 25 when keywords.Count < 64: keywords.Add(value.Length > 128 ? value[..128] : value); break;
-                case 55: Set("capture_date", value); break;
+                case 55:
+                    if (DateOnly.TryParseExact(value, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                        Set("capture_date", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                    break;
                 case 80: Set("creator", value); break;
                 case 116: Set("copyright", value); break;
             }
@@ -322,6 +350,7 @@ internal sealed class EmbeddedMetadataReader
 
     private void ReadXmp(ReadOnlySpan<byte> data)
     {
+        _priority = 5;
         if (data.Length is 0 or > MaxXmpBytes) return;
         try
         {
@@ -343,7 +372,7 @@ internal sealed class EmbeddedMetadataReader
                 Set("title", Property(description, Dc + "title"));
                 Set("creator", Property(description, Dc + "creator"));
                 Set("copyright", Property(description, Dc + "rights"));
-                Set("capture_date", Property(description, Xmp + "CreateDate"));
+                SetXmpDate(Property(description, Xmp + "CreateDate"));
                 Set("credit", Property(description, Photoshop + "Credit"));
             }
 
@@ -384,15 +413,49 @@ internal sealed class EmbeddedMetadataReader
         return text.Length > 128 ? [text[..128]] : text.Length > 0 ? [text] : [];
     }
 
-    private void Set(string key, string? value)
+    // A camera's unzoned local time cannot be represented as an instant without guessing a timezone.
+    private void SetExifDate(string? value)
     {
-        if (!string.IsNullOrWhiteSpace(value)) _values[key] = JsonValue.Create(value.Trim().Length > 1024 ? value.Trim()[..1024] : value.Trim());
+        if (DateTime.TryParseExact(value, "yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            Set("capture_date", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
     }
 
-    private void Set(string key, double value) => _values[key] = JsonValue.Create(value);
+    private void SetXmpDate(string? value)
+    {
+        if (value is null) return;
+        // Preserve valid ISO timestamps with an explicit zone. For unzoned values, retain only the calendar date.
+        if (value.Length > 10 && (value.EndsWith('Z') || (value.Length >= 6 && value[^6] is '+' or '-' && value[^3] == ':'))
+            && JsonSerializer.SerializeToElement(value).TryGetDateTimeOffset(out _))
+        {
+            Set("capture_date", value);
+        }
+        else if (DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        {
+            Set("capture_date", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        }
+        else if (DateTime.TryParseExact(value, ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm"],
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+        {
+            Set("capture_date", local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void Store(string key, JsonNode? value)
+    {
+        if (_priorities.TryGetValue(key, out var previous) && previous > _priority) return;
+        _priorities[key] = _priority;
+        _values[key] = value;
+    }
+
+    private void Set(string key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) Store(key, JsonValue.Create(value.Trim().Length > 1024 ? value.Trim()[..1024] : value.Trim()));
+    }
+
+    private void Set(string key, double value) => Store(key, JsonValue.Create(value));
 
     private void Set(string key, JsonArray value)
     {
-        if (value.Count > 0) _values[key] = value;
+        if (value.Count > 0) Store(key, value);
     }
 }
