@@ -6,3 +6,7 @@
 *Dockerfile text eol=lf
 *.py text eol=lf
 requirements*.txt text eol=lf
+
+# Deployment and CI configuration files
+*.yaml text eol=lf
+*.yml text eol=lf

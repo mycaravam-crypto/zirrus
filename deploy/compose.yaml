@@ -11,7 +11,8 @@ x-hardening: &hardening
 
 services:
   postgres:
-    image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    build: { context: .., dockerfile: deploy/docker/postgres.Dockerfile }
+    image: ${ZIRRUS_IMAGE_PREFIX:-}zirrus-postgres:${ZIRRUS_VERSION:-local}
     environment:
       POSTGRES_DB: zirrus
       POSTGRES_USER: zirrus
@@ -45,7 +46,8 @@ services:
   # Gives the application role zirrus_app (created by the migrations) its login on every deployment.
   # The API and worker connect as zirrus_app; only migrations and this job use the owner account.
   db-roles:
-    image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    build: { context: .., dockerfile: deploy/docker/postgres.Dockerfile }
+    image: ${ZIRRUS_IMAGE_PREFIX:-}zirrus-postgres:${ZIRRUS_VERSION:-local}
     <<: *hardening
     restart: "no"
     user: "999:999"
