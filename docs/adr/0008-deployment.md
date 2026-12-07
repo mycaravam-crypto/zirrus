@@ -14,8 +14,8 @@ Self-hosted reference deployment should be reproducible and require minimal oper
 - Podman: permissive alternative; Compose behavior and rootless compatibility require testing.
 - Kubernetes: orchestration and multi-host scheduling; disproportionate complexity for this MVP.
 
-## Proposed decision
-Prefer Linux Docker Engine and Compose v2. Caddy sole public ingress, private networks, pinned images, non-root processes, isolated parsers and PostgreSQL-backed jobs. Docker Desktop optional under its separate terms; Kubernetes deferred.
+## Development baseline
+Use Linux Docker Engine and Compose v2 on amd64 for the reference development deployment; other runtimes and architectures are unsupported until qualified. Caddy sole public ingress, private networks, pinned images, non-root processes, isolated parsers and PostgreSQL-backed jobs. Docker Desktop optional under its separate terms; Kubernetes deferred.
 
 ## Consequences
 - Document volume ownership, backup coverage and health checks.
@@ -25,4 +25,4 @@ Prefer Linux Docker Engine and Compose v2. Caddy sole public ingress, private ne
 ## Acceptance evidence
 Validate clean-host Compose boot, health, secret handling, network isolation, backup/restore, failed migration recovery and supported architectures. See [deployment](../architecture/deployment-delivery.md#runtime) and [recovery](../architecture/deployment-delivery.md#backuprecovery).
 
-Validation and approving review pending; no executed PoC implied.
+Evidence: historical Compose smoke and small-scale backup/restore in CI (#65); local Docker smoke, authenticated ingestion and isolated PostgreSQL 18 validation in #88. The patched full stack and timed reference-host recovery drill remain release gates in #28. Formal ADR review and production host qualification remain pending.

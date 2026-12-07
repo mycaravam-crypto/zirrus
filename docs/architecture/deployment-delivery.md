@@ -1,18 +1,18 @@
 # Deployment and engineering delivery
-Issues #10, #11. Proposed reference deployment.
+Issues #10, #11. Development reference deployment; production qualification remains in #28.
 
 ## Runtime
 Docker Engine + Compose v2 on Linux, with Caddy as the only ingress (80/443) and private application/data networks.
 
-- **Services:** web, api, worker, postgres, clamav, caddy, Keycloak candidate, plus a one-off migration container. No queue broker ([ADR 0002](../adr/0002-job-backend.md)). An optional S3-compatible service (SeaweedFS preferred, [ADR 0006](../adr/0006-storage.md)) runs in the test profile.
+- **Services:** web (Caddy and SPA), api, worker, managed PostgreSQL 18, renderer, ClamAV, plus one-off migrate and db-roles jobs. Keycloak is test-only; production uses a configured OIDC provider. No queue broker ([ADR 0002](../adr/0002-job-backend.md)). An optional S3-compatible service (SeaweedFS preferred, [ADR 0006](../adr/0006-storage.md)) runs in the test profile.
 - **Persistent data:** PostgreSQL (including the job queue), the asset store volume (originals, quarantine, renditions), ClamAV signatures, identity data and Caddy certificates. Document volume ownership and backup coverage.
-- **Profiles:** dev/test/prod; no default credentials in production.
+- **Configuration:** base Compose for deployment; compose.test.yaml adds test identity configuration; local overrides stay untracked. No default credentials in production.
 - **Images:** base images pinned by version and digest, updated through Dependabot (the Keycloak image in the test override is pinned by version only); multi-stage builds on minimal .NET and Node base images; non-root where supported.
 - **Hardening:** read-only root FS, dropped capabilities, no-new-privileges, resource limits. Caddy sends a Content Security Policy (own scripts only; inline styles allowed for Mantine; `form-action` limited to the site and `ZIRRUS_IDP_ORIGIN`), `X-Frame-Options DENY`, `nosniff` and `no-referrer`. The parser sandbox has no network; the worker orchestrator keeps the service network.
 
 Observability: Compose healthchecks backed by ASP.NET Core health checks; readiness depends on the database and required services, worker liveness is separate. Structured redacted logs, queue age/failure, API latency/error metrics, disk alerts and OpenTelemetry traces.
 
-Reference host proposal: 4 vCPU, 16 GiB RAM, 1 TB usable asset storage plus separate backup capacity; validate against the #12 workload. Assess amd64/arm64; Podman best-effort until tested; Docker Desktop optional per ADR 0003. Kubernetes is deferred until multi-host HA or sustained scaling demands exceed the Compose operating model.
+Reference sizing target: 4 vCPU, 16 GiB RAM, 1 TB usable asset storage plus separate backup capacity (see [workload](quality-mvp-roadmap.md#reference-workload)). Linux amd64 is the supported development target; arm64 and Podman are unqualified, not promised. Docker Desktop is optional per ADR 0003. Use vendor-supported Docker Engine and Compose v2; record the exact tested minimum in #28 rather than inventing a version floor. Kubernetes is deferred until multi-host HA or sustained scaling demands exceed the Compose operating model.
 
 ## Database roles and secrets
 `deploy/init-secrets.sh` creates every secret file:
@@ -24,7 +24,7 @@ Reference host proposal: 4 vCPU, 16 GiB RAM, 1 TB usable asset storage plus sepa
 On every deployment, `db-roles` runs after `migrate` and sets the login and password of `zirrus_app`. This also covers existing volumes and password rotation: change `app_db_password` and `zirrus_app_db_connection` together, then redeploy. The worker writes signed audit digests to the `audit_digests` volume. Back up that volume and a copy of `audit_digest_key` off-host, so digests can be verified independently of the host. Key rotation, retention and failure handling: [audit-operations.md](audit-operations.md).
 
 ## Backup/recovery
-Proposed RPO 24h, RTO 4h on reference dataset. Quiesce asset writes/workers or establish consistent backup checkpoint; snapshot DB and asset originals, manifest of IDs/checksums, IdP/config/secrets via secure backup, encrypt and store off-host with retention and restore access control. Restore isolated instance, replay/reconcile pending jobs, verify counts, authorization, original hashes and previews; log duration and data-loss window. Rebuild renditions when needed. Preflight upgrades with schema compatibility, verified backup checkpoint, one-off migration container; roll back image only if schema compatible, otherwise forward fix or tested restore with explicit data-loss approval. Run failed migration/recovery drill.
+Development recovery targets: RPO 24h, RTO 4h on reference dataset; owner approval and measurement remain in #28. Quiesce asset writes/workers or establish consistent backup checkpoint; snapshot DB and asset originals, manifest of IDs/checksums, IdP/config/secrets via secure backup, encrypt and store off-host with retention and restore access control. Restore isolated instance, replay/reconcile pending jobs, verify counts, authorization, original hashes and previews; log duration and data-loss window. Rebuild renditions when needed. Preflight upgrades with schema compatibility, verified backup checkpoint, one-off migration container; roll back image only if schema compatible, otherwise forward fix or tested restore with explicit data-loss approval. Run failed migration/recovery drill.
 
 Implemented as `deploy/backup/backup.sh` and `restore.sh`, exercised in CI; procedure, encryption and failed-migration recovery: [backup-restore.md](backup-restore.md). The timed drill on the reference host is still open.
 
@@ -54,4 +54,4 @@ Short-lived branches; each PR references its issues; conventional commits; CODEO
 - **Release evidence:** each release run writes `release-evidence.md` (`tools/ci/release-evidence.py`): the Q1–Q10 gates with the CI results of the release commit and the latest benchmark, soak and DAST runs on main. Gates needing a person or the reference host (Q4 drill, Q6 keyboard review, Q7 review) stay pending until reviewed; the file is attached to the release and has a review section to fill in.
 - **Deploying a release:** set `ZIRRUS_IMAGE_PREFIX=ghcr.io/<owner>/` and `ZIRRUS_VERSION=<version>`, then follow the pull, local ClamAV build and startup commands in [operations.md](operations.md#first-installation). Without these variables Compose builds local `zirrus-*:local` images as before. Take a backup first ([backup-restore.md](backup-restore.md#failed-migration-recovery)). Full procedure, rollback and incident handling: [operations.md](operations.md).
 
-No application or CI implementation is part of this design PR. The walking skeleton starts after #2 and #11 acceptance per #14.
+Implementation is merged (W1–W7, #14); W8 release qualification is tracked in #28. See [system views](../diagrams/system-views.md), [operations](operations.md) and [local validation](local-validation.md).

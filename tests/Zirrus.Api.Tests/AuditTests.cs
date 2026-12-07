@@ -321,9 +321,16 @@ public sealed class AuditTests(PostgresFixture fixture) : IClassFixture<Postgres
 }
 
 /// <summary>Q10 digests, in their own database so other tests' events and purges do not interfere.</summary>
-/// <param name="fixture">Database.</param>
-public sealed class AuditDigestTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>
+public sealed class AuditDigestTests : IAsyncLifetime
 {
+    private readonly PostgresFixture fixture = new();
+
+    /// <inheritdoc />
+    public ValueTask InitializeAsync() => fixture.InitializeAsync();
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync() => fixture.DisposeAsync();
+
     /// <summary>A committed digest whose export failed is exported on the next run without creating a duplicate.</summary>
     [Fact]
     public async Task Failed_digest_export_is_retried_before_sealing_new_events()

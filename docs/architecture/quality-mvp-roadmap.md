@@ -1,10 +1,10 @@
 # MVP quality baseline and delivery plan
-Issues #12, #13, #14. All figures proposed, not measured. Confirm product owner acceptance before gate.
+Issues #12, #13, #14. Development baseline; figures are targets unless explicitly measured. Production acceptance and outstanding owner approvals are tracked in #28.
 
 ## Reference workload
 100,000 catalog records, 10,000 representative binary images (remaining records synthetic for query benchmark), median 5 MiB / p95 25 MiB, max 100 MiB, 10 concurrent users, 3 catalogs with mixed permissions; 4 vCPU/16 GiB reference host. Backup capacity separate; size full binary corpus explicitly for recovery drill. Seed deterministic metadata and generated non-sensitive images; include corrupt/oversize and safe EICAR samples.
 
-| ID | Release gate proposal | Method / owner |
+| ID | Release gate | Method / owner |
 |---|---|---|
 | Q1 | keyword p95 <= 500ms; filter p95 <= 750ms at 10 concurrent users, <1% unexpected errors | k6 representative queries (test-tool exception, ADR 0003), #6/#12 |
 | Q2 | >= 10 valid 5 MiB JPEG assets/min sustained 15 min; no lost assets | ingestion load harness #7 |
@@ -17,12 +17,12 @@ Issues #12, #13, #14. All figures proposed, not measured. Confirm product owner 
 | Q9 | failed migration recovery preserves authorized asset access and checksums within RTO/RPO | recovery test #10 |
 | Q10 | audit mutation denied for application identity; digest mismatch detected | security integration #9 |
 
-Map Q1/Q2 to performance efficiency, Q3/Q7/Q10 security, Q4/Q5/Q9 reliability, Q6 interaction capability, Q8 maintainability (coverage is supporting evidence only). Unit tests domain, integration real DB/queue/storage, API contract OpenAPI, E2E user journeys, performance/security/recovery release suite. Evidence includes commit, environment, dataset seed, result and reviewer. No tests executed; all release evidence pending.
+Map Q1/Q2 to performance efficiency, Q3/Q7/Q10 security, Q4/Q5/Q9 reliability, Q6 interaction capability, Q8 maintainability (coverage is supporting evidence only). Unit tests domain, integration real DB/queue/storage, API contract OpenAPI, E2E user journeys, performance/security/recovery release suite. Evidence includes commit, environment, dataset seed, result and reviewer. Historical evidence: [spike](spike-results.md), [search benchmark](search-benchmark.md), W1–W7 in #14 and the CI runs referenced in #28. Current release evidence remains pending; do not treat historical runs as current passes.
 
-## Scope proposal
-Must: authenticated catalog-scoped roles; managed image import/quarantine/scan, metadata, categories, search/list/preview/download, deletion/audit, deployment/restore and CI. Should: bulk selection, retry UX, basic operational dashboard. Could: German translation, saved searches. Won't initially: NAS references, versions, workflow engine, public portal, AI, semantic search, OpenSearch, video, multi-tenant SaaS, Cumulus catalog migration (explicit product decision required; if required, scope and map sample export before approval).
+## Development scope
+Must: authenticated catalog-scoped roles; managed image import/quarantine/scan, metadata, categories, search/list/preview/download, deletion/audit, deployment/restore and CI. Should: bulk selection, retry UX, basic operational dashboard. Could: German translation, saved searches. Won't initially: NAS references, versions, workflow engine, public portal, AI, semantic search, OpenSearch, video, multi-tenant SaaS, Cumulus catalog migration (#57, post-MVP development scope; confirm with product owner).
 
-## Proposed implementation work packages (not yet native subissues)
+## Delivery increments
 | Work package | Depends on | Acceptance evidence | Rough size |
 |---|---|---|---|
 | W1 walking skeleton/CI (.NET solution + React app) | #2/#11 approval | clean Compose boot, CI build, DocWizz layer rules pass | M |
@@ -34,7 +34,34 @@ Must: authenticated catalog-scoped roles; managed image import/quarantine/scan, 
 | W7 audit/retention/recovery | W2–W5 | Q4/Q9/Q10 | L |
 | W8 release hardening/docs | W1–W7 | all gates, release evidence | M |
 
-S/M/L relative sizing only; team to estimate. Create native implementation subissues under #14 after #13 approval. Do not imply release date or owner is assigned.
+S/M/L relative sizing only. Native W1–W8 subissues already exist under #14; W1–W7 are merged. #28 owns remaining release verification. No duplicate backlog is needed.
 
-## Consolidated review questions
-Backend runtime is decided (ASP.NET Core, ADR 0001). Confirm the PostgreSQL job queue (ADR 0002), permissive media and dependency candidates (ADR 0003) and EF Core (ADR 0005) after the validation spike; single organization vs tenancy; managed filesystem vs S3 provider; formats/limits; Keycloak or existing OIDC; retention; initial workload and thresholds; budget/owner/date; whether Cumulus migration required. Review all ADRs, resolve or formally defer with safe default and owner. PoCs: database metadata/search, storage round trip, ingestion, queue compatibility, Compose and backup/restore. No architecture approval claimed. Walking skeleton exception stays unchanged.
+## Decision review
+
+The development baseline below reflects the implementation and the direction to prioritize functional completion over production validation. It is not a recorded human approval of every ADR, policy or release gate.
+
+| Area | Development disposition | Remaining owner decision / evidence |
+|---|---|---|
+| Core, queue, persistence, storage, identity, CI | Accepted ADRs 0001, 0002, 0005–0007, 0011 | Revisit only on changed requirements |
+| Dependency policy (0003) | First-party/permissive first; license gate stays | Named MPL-1.1 reviewer and distribution obligations (#28) |
+| Budget (0004) | Existing resources; no additional spend assumed | Budget owner and production cost (#28) |
+| Deployment (0008) | Linux amd64, Compose, managed PostgreSQL 18; no Kubernetes | Supported host versions, capacity and timed restore (#28) |
+| Search (0009) | PostgreSQL FTS; historical Q1/Q3 evidence | Current release check (#28) |
+| Scope (0010) | Image DAM; JPEG/PNG/WebP, 100 MiB, 50 MP; Cumulus import deferred | Product owner scope/quality review (#13) |
+| Schema evolution (0012) | Compatible eager migration; implemented #45/#76 | Formal ADR review |
+| Retention | 30-day asset purge approved; manual owner audit purge only | Audit duration/legal basis, backup expiry and key history (#67) |
+
+## Risks and release boundary
+
+| Risk | Existing control / remaining work |
+|---|---|
+| Host outage or data loss | Backup/restore runbook; full-scale RPO/RTO and failed-migration drills in #28 |
+| Authorization, parser or audit defects | Existing isolation and tests; current regression including #92 in #28 |
+| Metadata interoperability | Bounded first-party reader, synthetic regressions; representative corpus #59 |
+| Unreviewed redistribution / vulnerability exceptions | License gate, SBOM, notices and expiry-controlled exceptions; owner review #28 |
+| Capacity and accessibility | Q1/Q2 and Q6 reference-host/keyboard checks in #28 |
+| Privacy and restored expired data | Approved asset retention; policy and reconciliation #67 |
+
+Review the proposed ADRs and the product-owner decisions before production. Existing PoC and historical CI evidence are sufficient to inform the design; do not duplicate the tests merely to close a design issue. The release issue #28 remains the single acceptance campaign. Formal architecture review participants and approval have not been fabricated.
+
+Post-MVP sequence: qualify Cumulus import (#57) when a real source catalog exists; prioritize NAS, richer metadata formats, workflow/versioning, publishing and AI only from user feedback. Revisit scaling when measured thresholds are missed after tuning.

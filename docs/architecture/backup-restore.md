@@ -1,5 +1,5 @@
 # Backup and restore
-Issue #50. How to back up and restore a ZIRRUS Compose deployment, and how to recover from a failed migration. Targets are proposals: RPO 24 h and RTO 4 h on the reference dataset ([deployment-delivery.md](deployment-delivery.md#backuprecovery), Q4).
+Issue #50. How to back up and restore a ZIRRUS Compose deployment, and how to recover from a failed migration. Development targets (production approval and measurement pending): RPO 24 h and RTO 4 h on the reference dataset ([deployment-delivery.md](deployment-delivery.md#backuprecovery), Q4).
 
 ## What a backup contains
 `deploy/backup/backup.sh <dir>` writes one consistent checkpoint:
