@@ -52,3 +52,7 @@ updates:
     groups:
       compose-images:
         patterns: ["*"]
+    ignore:
+      # Database major upgrades require a reviewed migration and recovery plan.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
