@@ -77,14 +77,7 @@ public sealed class EmbeddedMetadataTests
             IptcRecord(80, "Alex Example"),
             IptcRecord(116, "Agency 2026"),
         }.SelectMany(value => value).ToArray();
-        var photoshop = Encoding.ASCII.GetBytes("Photoshop 3.0\0")
-            .Concat(Encoding.ASCII.GetBytes("8BIM"))
-            .Concat(new byte[] { 0x04, 0x04, 0x00, 0x00 })
-            .Concat(Int32BigEndian(records.Length))
-            .Concat(records)
-            .Concat(records.Length % 2 == 0 ? Array.Empty<byte>() : new byte[] { 0x00 })
-            .ToArray();
-        var metadata = await ExtractAsync(JpegWithSegment(0xed, photoshop));
+        var metadata = await ExtractAsync(JpegWithIptc(records));
         Assert.NotNull(metadata);
         using var document = JsonDocument.Parse(metadata.Json);
         var root = document.RootElement;
@@ -103,6 +96,96 @@ public sealed class EmbeddedMetadataTests
             """;
         await Assert.ThrowsAsync<UnsupportedImageException>(() => ExtractAsync(JpegWithXmp(xxe)));
         await Assert.ThrowsAsync<UnsupportedImageException>(() => ExtractAsync(JpegWithXmp("<broken")));
+    }
+
+    [Fact]
+    public async Task Reads_utf8_iptc_with_late_charset_and_normalizes_date()
+    {
+        var records = new byte[][]
+        {
+            IptcRecord(5, "Küste", Encoding.UTF8),
+            IptcRecord(80, "Jörg", Encoding.UTF8),
+            IptcRecord(55, "20261207"),
+            [0x1c, 1, 90, 0, 3, 0x1b, 0x25, 0x47],
+        }.SelectMany(value => value).ToArray();
+        var metadata = await ExtractAsync(JpegWithIptc(records));
+        Assert.NotNull(metadata);
+        using var document = JsonDocument.Parse(metadata.Json);
+        Assert.Equal("Küste", document.RootElement.GetProperty("title").GetString());
+        Assert.Equal("Jörg", document.RootElement.GetProperty("creator").GetString());
+        Assert.Equal("2026-12-07", document.RootElement.GetProperty("capture_date").GetString());
+    }
+
+    [Fact]
+    public async Task Prefers_xmp_over_iptc_regardless_of_segment_order()
+    {
+        const string xmp = """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" dc:title="XMP title" xmp:CreateDate="2026-12-07T10:00:00"/></rdf:RDF>""";
+        var first = JpegWithXmp(xmp);
+        var second = JpegWithIptc(IptcRecord(5, "IPTC title"));
+        foreach (var image in new[] { first[..^2].Concat(second[2..]).ToArray(), second[..^2].Concat(first[2..]).ToArray() })
+        {
+            var metadata = await ExtractAsync(image);
+            Assert.NotNull(metadata);
+            using var document = JsonDocument.Parse(metadata.Json);
+            Assert.Equal("XMP title", document.RootElement.GetProperty("title").GetString());
+            Assert.Equal("2026-12-07", document.RootElement.GetProperty("capture_date").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Reads_signed_gps_and_omits_invalid_coordinate_pairs()
+    {
+        var metadata = await ExtractAsync(JpegWithExifGps(0x0053, 0x0057));
+        Assert.NotNull(metadata);
+        using var document = JsonDocument.Parse(metadata.Json);
+        Assert.Equal(-54.5, document.RootElement.GetProperty("gps_latitude").GetDouble(), 5);
+        Assert.Equal(-10.0, document.RootElement.GetProperty("gps_longitude").GetDouble(), 5);
+        Assert.Null(await ExtractAsync(JpegWithExifGps(0x0058, 0x0045)));
+        Assert.Null(await ExtractAsync(JpegWithExifGps(denominator: 0)));
+    }
+
+    [Theory]
+    [InlineData("2026:12:07 10:11:12", "2026-12-07")]
+    [InlineData("2026:02:30 10:11:12", null)]
+    public async Task Exif_dates_keep_calendar_day_without_inventing_timezone(string date, string? expected)
+    {
+        var tiff = new byte[46];
+        tiff[0] = (byte)'I';
+        tiff[1] = (byte)'I';
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(2), 42);
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(4), 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(8), 1);
+        WriteGpsEntry(tiff, 10, 0x0132, 2, 20, 26);
+        Encoding.ASCII.GetBytes(date).CopyTo(tiff, 26);
+        var metadata = await ExtractAsync(JpegWithSegment(0xe1, Encoding.ASCII.GetBytes("Exif\0\0").Concat(tiff).ToArray()));
+        if (expected is null)
+        {
+            Assert.Null(metadata);
+            return;
+        }
+
+        Assert.NotNull(metadata);
+        using var document = JsonDocument.Parse(metadata.Json);
+        Assert.Equal(expected, document.RootElement.GetProperty("capture_date").GetString());
+    }
+
+    [Fact]
+    public async Task Invalid_utf8_in_supported_iptc_field_is_rejected()
+    {
+        byte[] records = [0x1c, 1, 90, 0, 3, 0x1b, 0x25, 0x47, 0x1c, 2, 5, 0, 1, 0xff];
+        await Assert.ThrowsAsync<UnsupportedImageException>(() => ExtractAsync(JpegWithIptc(records)));
+    }
+
+    private static byte[] JpegWithIptc(byte[] records)
+    {
+        var photoshop = Encoding.ASCII.GetBytes("Photoshop 3.0\0")
+            .Concat(Encoding.ASCII.GetBytes("8BIM"))
+            .Concat(new byte[] { 0x04, 0x04, 0x00, 0x00 })
+            .Concat(Int32BigEndian(records.Length))
+            .Concat(records)
+            .Concat(records.Length % 2 == 0 ? Array.Empty<byte>() : new byte[] { 0x00 })
+            .ToArray();
+        return JpegWithSegment(0xed, photoshop);
     }
 
     private static async Task<AssetMetadata?> ExtractAsync(byte[] content)
@@ -150,7 +233,7 @@ public sealed class EmbeddedMetadataTests
         return output.ToArray();
     }
 
-    private static byte[] JpegWithExifGps()
+    private static byte[] JpegWithExifGps(uint latitudeRef = 0x004e, uint longitudeRef = 0x0045, uint denominator = 1)
     {
         var tiff = new byte[128];
         tiff[0] = (byte)'I';
@@ -163,12 +246,12 @@ public sealed class EmbeddedMetadataTests
         BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(14), 1);
         BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(18), 26);
         BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(26), 4);
-        WriteGpsEntry(tiff, 28, 1, 2, 2, 0x004e);
+        WriteGpsEntry(tiff, 28, 1, 2, 2, latitudeRef);
         WriteGpsEntry(tiff, 40, 2, 5, 3, 80);
-        WriteGpsEntry(tiff, 52, 3, 2, 2, 0x0045);
+        WriteGpsEntry(tiff, 52, 3, 2, 2, longitudeRef);
         WriteGpsEntry(tiff, 64, 4, 5, 3, 104);
         BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(76), 0);
-        WriteRational(tiff, 80, 54, 1);
+        WriteRational(tiff, 80, 54, denominator);
         WriteRational(tiff, 88, 30, 1);
         WriteRational(tiff, 96, 0, 1);
         WriteRational(tiff, 104, 10, 1);
@@ -191,9 +274,9 @@ public sealed class EmbeddedMetadataTests
         BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(offset + 4), denominator);
     }
 
-    private static byte[] IptcRecord(byte dataset, string value)
+    private static byte[] IptcRecord(byte dataset, string value, Encoding? encoding = null)
     {
-        var text = Encoding.Latin1.GetBytes(value);
+        var text = (encoding ?? Encoding.Latin1).GetBytes(value);
         return [0x1c, 0x02, dataset, (byte)(text.Length >> 8), (byte)text.Length, .. text];
     }
 

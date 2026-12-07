@@ -1,0 +1,12 @@
+# Repository line-ending policy
+.gitattributes text eol=lf
+*.sh text eol=lf
+
+# Container build and Python validation files
+*Dockerfile text eol=lf
+*.py text eol=lf
+requirements*.txt text eol=lf
+
+# Deployment and CI configuration files
+*.yaml text eol=lf
+*.yml text eol=lf

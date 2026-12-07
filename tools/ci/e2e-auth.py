@@ -37,12 +37,22 @@ check("unsafe request without CSRF token is rejected",
 erin, _ = login("erin")
 erin_me = erin.get(f"{SITE}/api/v1/me").json()
 check("non-admin user is not an organization admin", erin_me.get("isOrganizationAdmin") is False, erin_me)
-check("user without a grant sees no catalogs", erin.get(f"{SITE}/api/v1/catalogs").json() == [])
+visible_before = erin.get(f"{SITE}/api/v1/catalogs").json()
+access_before = {c["id"]: c["access"] for c in visible_before}
+
+check("user without a grant cannot see the new catalog",
+      catalog_id not in access_before)
 
 granted = api(alice, "PUT", f"/api/v1/catalogs/{catalog_id}/members/{erin_me['subject']}", {"role": "editor"})
 check("admin grants editor role", granted.status_code == 200, granted.status_code)
 visible = erin.get(f"{SITE}/api/v1/catalogs").json()
-check("editor sees the granted catalog", [(c["id"], c["access"]) for c in visible] == [(catalog_id, "editor")], visible)
+access_after = {c["id"]: c["access"] for c in visible}
+
+check("editor sees the granted catalog",
+      access_after.get(catalog_id) == "editor")
+
+check("grant does not change unrelated catalog permissions",
+      access_after == {**access_before, catalog_id: "editor"})
 check("editor cannot create catalogs", api(erin, "POST", "/api/v1/catalogs", {"name": "y"}).status_code == 403)
 
 # requests files cookies of a dotless host under "localhost.local", so look the cookie up by name

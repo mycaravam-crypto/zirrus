@@ -1,4 +1,4 @@
-# Release (W8 #28): builds the five ZIRRUS images with OCI labels, runs the same Trivy gate as CI, writes
+# Release (W8 #28): builds the six ZIRRUS images with OCI labels, runs the same Trivy gate as CI, writes
 # CycloneDX SBOMs of every image and,
 # for a SemVer tag push, publishes them to GHCR under the version tag, records their immutable digests
 # and creates a GitHub release. A manual run builds and scans a given version; it publishes only when
@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          for service in api worker migrate renderer web; do
+          for service in api worker migrate renderer web postgres; do
             docker build -f "deploy/docker/$service.Dockerfile" \
               --label "org.opencontainers.image.version=$ZIRRUS_VERSION" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
@@ -90,7 +90,7 @@ jobs:
           set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           : > images.txt
-          for service in api worker migrate renderer web; do
+          for service in api worker migrate renderer web postgres; do
             image="${ZIRRUS_IMAGE_PREFIX}zirrus-$service:$ZIRRUS_VERSION"
             docker push -q "$image"
             echo "$(docker inspect --format '{{index .RepoDigests 0}}' "$image")" >> images.txt

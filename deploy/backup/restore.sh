@@ -13,16 +13,21 @@ set -euo pipefail
 
 backup="$(cd "${1:?usage: restore.sh <backup-directory>}" && pwd)"
 here="$(cd "$(dirname "$0")/.." && pwd)"
+source "$here/backup/common.sh"
 read -r -a files <<< "${COMPOSE_FILES:-$here/compose.yaml}"
 compose=(docker compose); for f in "${files[@]}"; do compose+=(-f "$f"); done
-project="$("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
-helper="$("${compose[@]}" config --images | grep -m1 '^postgres:')"
+project="$(compose_project "${compose[@]}")"
+helper="$(compose_postgres_image "${compose[@]}")"
 blobs_volume="${project}_blobs"
 started=$SECONDS
 
 echo "restore: checking backup checksums"
 (cd "$backup" && sha256sum --quiet -c SHA256SUMS)
-expected() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$backup/backup.json" "$1"; }
+expected() {
+  backup_python -c \
+    'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' \
+    "$1" < "$backup/backup.json"
+}
 
 for volume in "${project}_pgdata" "$blobs_volume"; do
   if docker volume inspect "$volume" > /dev/null 2>&1; then

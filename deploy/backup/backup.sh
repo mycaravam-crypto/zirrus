@@ -17,10 +17,11 @@ set -euo pipefail
 
 out="${1:?usage: backup.sh <output-directory>}"
 here="$(cd "$(dirname "$0")/.." && pwd)"
+source "$here/backup/common.sh"
 read -r -a files <<< "${COMPOSE_FILES:-$here/compose.yaml}"
 compose=(docker compose); for f in "${files[@]}"; do compose+=(-f "$f"); done
-project="$("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
-helper="$("${compose[@]}" config --images | grep -m1 '^postgres:')"
+project="$(compose_project "${compose[@]}")"
+helper="$(compose_postgres_image "${compose[@]}")"
 blobs_volume="${project}_blobs"
 
 mkdir -p "$out"
@@ -58,11 +59,20 @@ docker run --rm -i --user 0 -v "$blobs_volume:/blobs:ro" "$helper" sh -c '
   exit $failed' < "$out/manifest.tsv"
 
 blobs_count="$(wc -l < "$out/manifest.tsv" | tr -d ' ')"
-python3 - "$out/backup.json" "$started" "$migration" "$assets" "$audit_events" "$blobs_count" <<'PY'
+backup_python -c '
 import json, sys
-path, started, migration, assets, audit, blobs = sys.argv[1:]
-json.dump({"format": 1, "startedAt": started, "lastMigration": migration, "assets": int(assets),
-           "auditEvents": int(audit), "manifestBlobs": int(blobs)}, open(path, "w"), indent=2)
-PY
+
+started, migration, assets, audit, blobs = sys.argv[1:]
+
+json.dump({
+    "format": 1,
+    "startedAt": started,
+    "lastMigration": migration,
+    "assets": int(assets),
+    "auditEvents": int(audit),
+    "manifestBlobs": int(blobs)
+}, sys.stdout, indent=2)
+' "$started" "$migration" "$assets" "$audit_events" "$blobs_count" \
+  > "$out/backup.json"
 (cd "$out" && sha256sum db.dump blobs.tar manifest.tsv backup.json > SHA256SUMS)
 echo "backup: $blobs_count blobs and $assets assets verified, written to $out"

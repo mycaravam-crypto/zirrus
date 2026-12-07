@@ -16,6 +16,8 @@ Issue #28 (W8). Day-to-day operation of a ZIRRUS Compose deployment: installing,
 7. **Schedule:** the daily backup and its off-host copy ([backup-restore.md](backup-restore.md#running-a-backup)), and the off-host copy of exported audit digests.
 
 ## Upgrading
+
+PostgreSQL major versions require a separately reviewed migration and restore drill. The reference deployment remains on PostgreSQL 18. If a deployment already initialized or upgraded a PostgreSQL 19 volume, do not start PostgreSQL 18 against it or delete the volume. Keep the existing volume and verified backups; obtain a reviewed migration or restore plan before changing the database image. A clean-host smoke test does not establish existing-data upgrade compatibility.
 1. Read the release notes and any migration notes for every version you skip.
 2. Run a backup and keep it until the new version has run for a day ([backup-restore.md](backup-restore.md#failed-migration-recovery)).
 3. Run `deploy/init-secrets.sh` again: it only adds secrets that newer versions need.

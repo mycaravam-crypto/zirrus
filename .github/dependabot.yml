@@ -41,6 +41,9 @@ updates:
       images:
         patterns: ["*"]
     ignore:
+      # Database major upgrades require a reviewed migration and recovery plan.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
       # .NET images stay on 10.0 with the runtime.
       - dependency-name: "dotnet/*"
         update-types: ["version-update:semver-major"]
@@ -52,3 +55,7 @@ updates:
     groups:
       compose-images:
         patterns: ["*"]
+    ignore:
+      # Database major upgrades require a reviewed migration and recovery plan.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
