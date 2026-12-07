@@ -49,7 +49,7 @@ On 2026-12-07 the repository owner approved the development architecture, scope 
 | Search (0009) | PostgreSQL FTS; historical Q1/Q3 evidence | Current release check (#28) |
 | Scope (0010) | Image DAM; JPEG/PNG/WebP, 100 MiB, 50 MP; Cumulus import deferred | Production acceptance (#28) |
 | Schema evolution (0012) | Compatible eager migration; implemented #45/#76 | Current release regression (#28) |
-| Retention | 30-day asset purge approved; manual owner audit purge only | Audit duration/legal basis, backup expiry and key history (#67) |
+| Retention | Approved development decisions #67; see [audit operations](audit-operations.md#retention) and [backup expiry](backup-restore.md) | Production policy, key recovery and verification (#28) |
 
 ## Risks and release boundary
 
@@ -60,8 +60,10 @@ On 2026-12-07 the repository owner approved the development architecture, scope 
 | Metadata interoperability | Bounded first-party reader, synthetic regressions; representative corpus plan #59, execution tracked in #28 |
 | Unreviewed redistribution / vulnerability exceptions | License gate, SBOM, notices and expiry-controlled exceptions; owner review #28 |
 | Capacity and accessibility | Q1/Q2 and Q6 reference-host/keyboard checks in #28 |
-| Privacy and restored expired data | Approved asset retention; policy and reconciliation #67 |
+| Privacy and restored expired data | Approved development retention; production policy and reconciliation #28 |
 
-The approved development decisions close the design baseline; the production budget (ADR 0004) remains proposed, explicitly deferred to the budget owner in #28 because there is no production deployment yet. Production license review, host qualification, release ownership/date and verification are assigned to the respective product, security and operations roles in #28. Audit retention policy remains in #67. Existing historical evidence supports design, not release acceptance. #28 remains the single acceptance campaign.
+The approved development decisions close the design baseline; the production budget (ADR 0004) remains proposed, explicitly deferred to the budget owner in #28 because there is no production deployment yet. Production license review, host qualification, release ownership/date and verification are assigned to the respective product, security and operations roles in #28. Development retention decisions are approved in #67; production policy and verification are transferred to #28. Existing historical evidence supports design, not release acceptance. #28 remains the single acceptance campaign.
 
 Post-MVP sequence: qualify Cumulus import (#57) when a real source catalog exists; prioritize NAS, richer metadata formats, workflow/versioning, publishing and AI only from user feedback. Revisit scaling when measured thresholds are missed after tuning.
+
+Development MVP completion: the repository owner approved closure of the functional implementation scope on 2026-12-07. W1–W7 and W8 implementation/tooling are merged; outstanding release-specific acceptance criteria from #14 and #67 are owned by #28. This is not a production release or fresh validation result. #57 remains post-MVP.

@@ -1,5 +1,5 @@
 # Audit operations
-Issue #48. How to run the audit trail described in [security.md](security.md#audit-and-retention): key handling, rotation, retention, failure behavior and the trust boundary. Audit retention remains proposed until approved (see [Open decisions](#open-decisions)).
+Issue #48. How to run the audit trail described in [security.md](security.md#audit-and-retention): key handling, rotation, retention, failure behavior and the trust boundary. Development retention decisions were approved by the repository owner on 2026-12-07 (#67); production policy approval remains in #28.
 
 ## Trust boundary
 The audit trail detects changes made outside the application. It is not tamper-proof against an administrator who controls both the database owner account and the digest key: such a person can rewrite events, digests and purge evidence consistently.
@@ -42,16 +42,16 @@ The worker writes each digest to `Audit:ExportDirectory` (`/var/lib/zirrus/audit
 - After a database restore, the exports newer than the backup point show which digests (and so which event ranges) were lost.
 
 ## Retention
-Retention is a maintenance task run by an operator with the **owner** account; nothing schedules it yet. `zirrus_app` cannot run it.
+Development baseline: 180 days for audit events, with weekly manual maintenance by an operator using the **owner** account. `zirrus_app` cannot run it; no privileged scheduler is introduced. Use this cutoff only for authorized development data; production purge requires an approved purpose, legal basis, duration and hold procedure (#28). Record operator, cutoff, execution date and result; escalate missed runs or overdue eligible ranges.
 
 ```sql
 SELECT audit_purge(now() - interval '180 days');  -- returns the number of events removed
 ```
 
-- **Whole digest ranges only:** a range is removed only when every event in it is older than the cutoff and all its events are still present. A range with any younger event stays until all of it has expired, so events can be kept longer than the retention period by up to one digest interval.
+- **Whole digest ranges only:** a range is removed only when every event in it is older than the cutoff and all its events are still present. A range with any younger event stays until all of it has expired, so actual retention can exceed the nominal period, especially if sealing or maintenance is delayed.
 - **Evidence:** before deleting, the function writes the sequence number and ID of every removed event to the append-only `audit_purged_events` ledger. The application role can read only the sequence column. Verification reports `Purged` only for complete evidence with a matching stored signature and available chain link; deleted event content cannot be rehashed.
 - **Unsealed events** are never removed. Events younger than the safety lag, or written while no key was configured, are sealed by the next run that has a valid key and only then become eligible.
-- **Backups:** events removed from the database remain in older database backups until those expire. Backup retention must not exceed the approved audit retention by more than the backup cycle.
+- **Backups:** events removed from the database remain in older database backups until those expire. Follow the mixed-backup expiry and restore reconciliation rules in [backup-restore.md](backup-restore.md).
 
 ## Failure behavior
 | Situation | Behavior | Log level | Operator action |
@@ -72,8 +72,8 @@ Alert on every `Critical` log entry and on more than one consecutive failed dige
 3. Check database logs and owner-account sessions for the period; rotate the owner password and the digest key if either may be compromised.
 4. Do not repair the records in place. Document the affected range and keep it classified as mismatched.
 
-## Open decisions
-- **Retention periods:** 30 days for soft-deleted assets is approved (#67); 180 days for audit events remains a proposal requiring approval with a stated legal basis before production use.
-- **Historical partial purges:** incomplete purge evidence is reported as `Mismatch`. Installations predating `AuditWholeDigestRetention` may have legitimate legacy partial ranges; investigate against archived evidence rather than treating them as verified (#67).
-- **Scheduling:** manual owner-operated purge is the development baseline. Do not add a privileged scheduler until policy and operational ownership are approved (#67).
-- **Offline verifier:** defer a standalone CLI until a concrete rotation/incident need; preserve archived keys and exports and verify against an isolated restored database. Production key-recovery review remains in #67/#28.
+## Approved development decisions and production conditions
+- Asset retention: 30 days (ADR 0006); audit retention and maintenance cadence are defined above.
+- Historical partial purges: report `Mismatch` and investigate archived evidence; never infer verified content from a partial range (#92).
+- Standalone offline verifier: post-MVP, conditional on no planned pre-release rotation and a successful restored-database verification with archived keys. If that condition fails, revisit scope in #28; never delay compromise-triggered rotation.
+- Before production, the controller approves retention purpose, legal basis, periods and holds; security and operations owners approve historical verification, key recovery, maintenance and separately controlled retention of purge ledgers, exports and keys. These may contain identifiers or sensitive material. Record evidence in #28.
