@@ -269,7 +269,7 @@ internal sealed class EmbeddedMetadataReader
                     if (tag == 2) lat = coordinate; else lon = coordinate;
                 }
             });
-            if (lat is { } latitude && lon is { } longitude && latRef is "N" or "S" && lonRef is "E" or "W")
+            if (lat is { } latitude && lon is { } longitude && (latRef is "N" or "S") && (lonRef is "E" or "W"))
             {
                 Set("gps_latitude", latRef == "S" ? -latitude : latitude);
                 Set("gps_longitude", lonRef == "W" ? -longitude : longitude);
@@ -329,7 +329,7 @@ internal sealed class EmbeddedMetadataReader
         var encoding = utf8 ? new UTF8Encoding(false, true) : Encoding.Latin1;
         foreach (var item in records)
         {
-            if (item.Record != 2) continue;
+            if (item.Record != 2 || item.Dataset is not (5 or 25 or 55 or 80 or 116)) continue;
             var value = encoding.GetString(data.Slice(item.Offset, item.Length)).Trim();
             if (value.Length == 0) continue;
             switch (item.Dataset)
@@ -424,7 +424,7 @@ internal sealed class EmbeddedMetadataReader
     {
         if (value is null) return;
         // Preserve valid ISO timestamps with an explicit zone. For unzoned values, retain only the calendar date.
-        if (value.Length > 10 && (value.EndsWith('Z') || (value.Length >= 6 && value[^6] is '+' or '-' && value[^3] == ':'))
+        if (value.Length > 10 && (value.EndsWith('Z') || (value.Length >= 6 && (value[^6] is '+' or '-') && value[^3] == ':'))
             && JsonSerializer.SerializeToElement(value).TryGetDateTimeOffset(out _))
         {
             Set("capture_date", value);

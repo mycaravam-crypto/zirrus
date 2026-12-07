@@ -144,6 +144,38 @@ public sealed class EmbeddedMetadataTests
         Assert.Null(await ExtractAsync(JpegWithExifGps(denominator: 0)));
     }
 
+    [Theory]
+    [InlineData("2026:12:07 10:11:12", "2026-12-07")]
+    [InlineData("2026:02:30 10:11:12", null)]
+    public async Task Exif_dates_keep_calendar_day_without_inventing_timezone(string date, string? expected)
+    {
+        var tiff = new byte[46];
+        tiff[0] = (byte)'I';
+        tiff[1] = (byte)'I';
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(2), 42);
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(4), 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(8), 1);
+        WriteGpsEntry(tiff, 10, 0x0132, 2, 20, 26);
+        Encoding.ASCII.GetBytes(date).CopyTo(tiff, 26);
+        var metadata = await ExtractAsync(JpegWithSegment(0xe1, Encoding.ASCII.GetBytes("Exif\0\0").Concat(tiff).ToArray()));
+        if (expected is null)
+        {
+            Assert.Null(metadata);
+            return;
+        }
+
+        Assert.NotNull(metadata);
+        using var document = JsonDocument.Parse(metadata.Json);
+        Assert.Equal(expected, document.RootElement.GetProperty("capture_date").GetString());
+    }
+
+    [Fact]
+    public async Task Invalid_utf8_in_supported_iptc_field_is_rejected()
+    {
+        byte[] records = [0x1c, 1, 90, 0, 3, 0x1b, 0x25, 0x47, 0x1c, 2, 5, 0, 1, 0xff];
+        await Assert.ThrowsAsync<UnsupportedImageException>(() => ExtractAsync(JpegWithIptc(records)));
+    }
+
     private static byte[] JpegWithIptc(byte[] records)
     {
         var photoshop = Encoding.ASCII.GetBytes("Photoshop 3.0\0")
