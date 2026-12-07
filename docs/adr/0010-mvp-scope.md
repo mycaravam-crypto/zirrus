@@ -23,6 +23,6 @@ Use image-focused managed DAM: import, metadata, categories, permission-aware se
 - No production release owner, date or budget assumed; release is quality-gate driven.
 
 ## Acceptance evidence
-Approve scope and quality thresholds, resolve/defer ADRs under #1 exception rules, record risks, create native #14 implementation subissues with acceptance criteria and dependencies. See [scope](../architecture/quality-mvp-roadmap.md#scope-proposal) and [work packages](../architecture/quality-mvp-roadmap.md#proposed-implementation-work-packages-not-yet-native-subissues).
+Approve scope and quality thresholds, resolve/defer ADRs under #1 exception rules, record risks, review the existing native #14 implementation subissues with acceptance criteria and dependencies. See [scope](../architecture/quality-mvp-roadmap.md#development-scope) and [work packages](../architecture/quality-mvp-roadmap.md#delivery-increments).
 
 W1–W7 implementation is merged; W8 and production evidence remain in #28. See the [decision review](../architecture/quality-mvp-roadmap.md#decision-review) for outstanding approvals and risks. No formal owner review is claimed.
