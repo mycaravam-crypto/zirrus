@@ -2,7 +2,7 @@
 Issue #28 (W8). Day-to-day operation of a ZIRRUS Compose deployment: installing, upgrading, rolling back, watching and responding to incidents. Related runbooks: [backup-restore.md](backup-restore.md) and [audit-operations.md](audit-operations.md). Design background: [deployment-delivery.md](deployment-delivery.md).
 
 ## First installation
-1. **Host:** Linux with Docker Engine and Compose v2, amd64. Proposed reference size: 4 vCPU, 16 GiB RAM, 1 TB asset storage plus separate backup capacity.
+1. **Host:** Linux with Docker Engine and Compose v2, amd64. Reference sizing target: 4 vCPU, 16 GiB RAM, 1 TB asset storage plus separate backup capacity.
 2. **Checkout:** the release tag you deploy, for example `git checkout v0.1.0`.
 3. **Secrets:** run `deploy/init-secrets.sh`. Copy `deploy/secrets/` to the organization's secret store at once; the audit digest key and the Data Protection key cannot be recreated.
 4. **Settings** (environment or a `.env` file next to `compose.yaml`):
@@ -20,13 +20,13 @@ Issue #28 (W8). Day-to-day operation of a ZIRRUS Compose deployment: installing,
 PostgreSQL major versions require a separately reviewed migration and restore drill. The reference deployment remains on PostgreSQL 18. If a deployment already initialized or upgraded a PostgreSQL 19 volume, do not start PostgreSQL 18 against it or delete the volume. Keep the existing volume and verified backups; obtain a reviewed migration or restore plan before changing the database image. A clean-host smoke test does not establish existing-data upgrade compatibility.
 1. Read the release notes and any migration notes for every version you skip.
 2. Run a backup and keep it until the new version has run for a day ([backup-restore.md](backup-restore.md#failed-migration-recovery)).
-3. Run `deploy/init-secrets.sh` again: it only adds secrets that newer versions need.
+3. Run `deploy/init-secrets.sh` again: it validates the complete existing set and refuses partial or inconsistent sets. Follow the documented migration procedure for newly required secrets; never regenerate existing keys.
 4. Set `ZIRRUS_VERSION` to the new version, then repeat the pull, scanner build and startup commands from the first installation. The `migrate` container applies new migrations before the API and worker start.
 5. Repeat the checks from the first installation, and watch the logs for an hour.
 
 ## Rolling back
 - **Migration failed:** `migrate` exits non-zero and the API and worker stay stopped. Follow [failed migration recovery](backup-restore.md#failed-migration-recovery).
-- **New version misbehaves, schema unchanged:** set `ZIRRUS_VERSION` back to the previous version and `up -d --no-build --wait`. A release contains migrations if it adds files under `src/Zirrus.Infrastructure/Persistence/Migrations/` (`git diff --stat <old-tag> <new-tag> -- src/Zirrus.Infrastructure/Persistence/Migrations`).
+- **New version misbehaves, schema unchanged:** set `ZIRRUS_VERSION` back to the previous version, pull the compatible images and run `up -d --no-build --wait`. For versions before managed PostgreSQL was introduced, use the matching checkout and Compose definition; never downgrade the database major or schema in place. A release contains migrations if it adds files under `src/Zirrus.Infrastructure/Persistence/Migrations/` (`git diff --stat <old-tag> <new-tag> -- src/Zirrus.Infrastructure/Persistence/Migrations`).
 - **New version misbehaves after migrations ran:** an older release cannot run against a newer schema. Fix forward with a patch release, or restore the pre-upgrade backup with the previous version, accepting the loss of changes since the backup (needs explicit approval).
 
 ## Watching the system

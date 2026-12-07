@@ -48,4 +48,4 @@ Each catalog has an immutable, versioned metadata schema (#37). Until now only v
 - The migration is a single UPDATE per catalog. It will need batching if catalogs grow far beyond the #12 reference workload.
 - Type changes stay manual until a product need justifies per-field transforms.
 
-Accepted on approving review of the implementing PR.
+Implemented in #45/#76. Formal ADR approval remains pending; no separate migration infrastructure is planned.

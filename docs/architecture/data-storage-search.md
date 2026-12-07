@@ -1,8 +1,8 @@
 # Data, storage and search design
-Issues #4, #5, #6. Proposed; validation pending.
+Issues #4, #5, #6. Implemented development design; release qualification remains in #28.
 
 ## Model and constraints
-UUID identifiers. A single organization is proposed; retain organization_id on catalog, asset, membership, category and relevant indexes, and enforce composite foreign keys across organization/catalog boundaries.
+UUID identifiers. The MVP serves one organization (ADR 0007); retain organization_id on catalog, asset, membership, category and relevant indexes, and enforce composite foreign keys across organization/catalog boundaries.
 
 - **Assets:** a catalog owns asset records. An asset has an immutable original blob reference, SHA-256 checksum, size, MIME type, state, revision, timestamps and typed metadata JSONB.
 - **Categories:** a parent must belong to the same catalog; prevent cycles transactionally. Asset-category pairs are unique.
@@ -27,14 +27,14 @@ erDiagram
 Use EF Core with the Npgsql provider as proposed in [ADR 0005](../adr/0005-persistence.md). Migrations live in the infrastructure project, are reviewed as SQL, and ship as a migration bundle that runs once before compatible application startup, never concurrently in replicas. Writes are transactional with optimistic concurrency on the revision column; use raw parameterized SQL for specialized PostgreSQL operations. Test JSONB filters, GIN/expression indexes, foreign-key constraints and migration recovery on a seeded database.
 
 ## Storage
-Managed filesystem is proposed as the cheapest single-host baseline, behind an S3-compatible adapter boundary; no referenced NAS in the MVP.
+Managed filesystem is the single-host baseline (ADR 0006), behind an S3-compatible adapter boundary; no referenced NAS in the MVP.
 
 - **Interface:** put(stream, key), open(key, range), stat, delete. Keys are generated and opaque, never user paths.
 - **Writes:** write to quarantine/temp, compute checksum and size, finalize atomically within the filesystem. Database state is authoritative and storage operations are idempotent.
 - **States:** uploading, quarantined, processing, active, rejected, failed, deleting, deleted. Only active assets are served; failed/rejected are never trusted.
 - **Duplicates:** checksum detection within an authorized catalog, reported without leaking other catalogs; separate records are kept when allowed.
 
-Reconciliation verifies missing blobs, orphan temp files, pending transitions and expired leases, and reports before any destructive cleanup. Soft deletion immediately denies access; physical purge follows after the retention period and is audited separately (see Deletion and purge below). Future versions reference immutable binary keys. Validate filesystem and S3-compatible round trips with SHA-256, partial writes, retries and range behavior; no PoC yet.
+Reconciliation verifies missing blobs, orphan temp files, pending transitions and expired leases, and reports before any destructive cleanup. Soft deletion immediately denies access; physical purge follows after the retention period and is audited separately (see Deletion and purge below). Future versions reference immutable binary keys. Validate filesystem and S3-compatible round trips with SHA-256, partial writes, retries and range behavior; see W3 evidence in ADR 0006.
 
 ### Deletion and purge
 - **Soft delete:** an editor's delete moves the asset to `deleting`. Every read route (details, content with Range and HEAD, renditions, search results and counts, category lists) treats it as not found at once, and writes to it return 404. Blobs are kept.

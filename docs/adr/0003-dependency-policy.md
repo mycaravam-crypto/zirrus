@@ -12,7 +12,7 @@ ZIRRUS is Apache-2.0. Distribution may include container images and native binar
 ## Options
 Permissive-only dependencies; permissive-first with reviewed exceptions; unrestricted dependency selection.
 
-## Proposed decision
+## Development policy (production distribution review pending)
 First-party APIs first; permissive, maintained open source second; other terms only by documented exception. Default candidates: MIT, BSD-2/3-Clause, Apache-2.0, ISC, PostgreSQL license. Core operation must not require a paid license, registration key, revenue eligibility or vendor service. See [candidate evaluation](../architecture/open-source-dependencies.md).
 
 - Review MPL, LGPL, GPL, AGPL, Artistic and other licenses case by case.
@@ -50,4 +50,4 @@ See the [initial inventory](../architecture/third-party-license-inventory.md).
 ## Developer tooling
 Docker Engine on Linux and Compose are preferred candidates. Docker Desktop is optional and subject to its separate [subscription terms](https://docs.docker.com/subscription-billing/desktop-license/); verify organizational eligibility or obtain approved paid seats before use. Podman is an alternative candidate subject to #10 compatibility validation. Do not make Docker Desktop mandatory. The .NET SDK and runtime are MIT-licensed; IDE choice is up to each developer, and no paid IDE is required.
 
-Budget approval is independent; see [ADR 0004](0004-operating-budget.md). No legal clearance is implied.
+Budget approval is independent; see [ADR 0004](0004-operating-budget.md). The existing CI license gate and notices enforce the development policy. The named reviewer for the bundled MPL-1.1 election and any remaining redistribution obligations must be recorded before distribution (#28). No legal clearance is implied.

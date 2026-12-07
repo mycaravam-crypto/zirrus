@@ -75,5 +75,5 @@ Alert on every `Critical` log entry and on more than one consecutive failed dige
 ## Open decisions
 - **Retention periods:** 30 days for soft-deleted assets is approved (#67); 180 days for audit events remains a proposal requiring approval with a stated legal basis before production use.
 - **Historical partial purges:** incomplete purge evidence is reported as `Mismatch`. Installations predating `AuditWholeDigestRetention` may have legitimate legacy partial ranges; investigate against archived evidence rather than treating them as verified (#67).
-- **Scheduling:** whether retention runs as a scheduled maintenance job (owner credentials outside the API and worker) or stays a documented manual task.
-- **Offline verifier:** a command-line verifier that checks exported digests with a given key, for rotation and incident work.
+- **Scheduling:** manual owner-operated purge is the development baseline. Do not add a privileged scheduler until policy and operational ownership are approved (#67).
+- **Offline verifier:** defer a standalone CLI until a concrete rotation/incident need; preserve archived keys and exports and verify against an isolated restored database. Production key-recovery review remains in #67/#28.

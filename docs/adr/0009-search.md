@@ -14,8 +14,8 @@ Search must respect catalog permissions and support flexible metadata at the pro
 - OpenSearch: advanced search capabilities and independent scale; extra infrastructure and asynchronous consistency.
 - Unindexed SQL substring search: simple implementation; unacceptable scaling risk for broad queries.
 
-## Proposed decision
-Prefer PostgreSQL FTS and indexed filters. Apply authorization before results, counts, facets and pagination. Use English/German configurations and stable cursors. pg_trgm where justified.
+## Implemented development baseline
+Use PostgreSQL FTS and indexed filters. Apply authorization before results, counts, facets and pagination. Use English/German configurations and stable cursors. pg_trgm where justified.
 
 ## Consequences
 - Search and ingest share PostgreSQL resources; monitor contention and query plans.
@@ -25,4 +25,4 @@ Prefer PostgreSQL FTS and indexed filters. Apply authorization before results, c
 ## Acceptance evidence
 Benchmark Q1 with seeded corpus, mixed grants, cold/warm cache and concurrent clients; inspect plans and verify no unauthorized result/count. See [search design](../architecture/data-storage-search.md#search) and [quality gates](../architecture/quality-mvp-roadmap.md).
 
-Validation and approving review pending; no executed PoC implied.
+Historical Q1/Q3 evidence: [search benchmark](../architecture/search-benchmark.md) records 100,000 assets, 10 concurrent users, keyword p95 170 ms, filter p95 35 ms and no unauthorized responses. Current release evidence remains in #28; formal ADR review pending.

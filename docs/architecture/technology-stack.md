@@ -3,7 +3,7 @@
 Status: Backend decided ([ADR 0001](../adr/0001-core-stack.md)); other dispositions proposed | Issue: [#2](https://github.com/mycaravam-crypto/zirrus/issues/2) | Date: 2026-11-26
 
 ## Context and assumptions
-Greenfield Apache-2.0 DAM. Assume a small team, web-first UI, self-hosted reference deployment and incremental delivery; budget and workload remain unconfirmed. Decided: C# / .NET 10 LTS / ASP.NET Core backend, React/TypeScript frontend, PostgreSQL (REV-BE-01, see the [backend reassessment](backend-reassessment.md)). No benchmark has been performed.
+Greenfield Apache-2.0 DAM. Assume a small team, web-first UI, self-hosted reference deployment and incremental delivery; budget and workload remain unconfirmed. Decided: C# / .NET 10 LTS / ASP.NET Core backend, React/TypeScript frontend, PostgreSQL (REV-BE-01, see the [backend reassessment](backend-reassessment.md)). Historical measurements are in [spike-results.md](spike-results.md) and [search-benchmark.md](search-benchmark.md).
 
 ## Historical weighted decision matrix (superseded)
 Retained for traceability only. It compared backend languages before .NET was considered; the selection was made in the [backend reassessment](backend-reassessment.md). Scale 1 weak, 5 strong; weighted total = sum(weight × score)/100.
@@ -27,10 +27,10 @@ Retained for traceability only. It compared backend languages before .NET was co
 | Auth | ASP.NET Core OpenID Connect + cookie handlers, antiforgery, policy authorization | Adopt; provider decision #9 (Keycloak candidate) |
 | Data | PostgreSQL 18; EF Core + Npgsql, migration bundles | Accepted ADR 0005 (spike); composite keys checked in #4 |
 | Jobs | .NET worker, in-house Npgsql consumer behind `IJobQueue`; Wolverine if needs grow; no broker | Accepted ADR 0002 (spike: 20 kills, pass) |
-| Media | SkiaSharp (NetVips if extended formats are added); MetadataExtractor; ClamAV | Spike recommendation; XmpCore license review pending (ADR 0003) |
+| Media | SkiaSharp (NetVips if extended formats are added); first-party EXIF/IPTC/XMP reader; ClamAV | MetadataExtractor/XmpCore rejected (#20); implementation #60/#87 |
 | Frontend | React, Vite, TypeScript, Tailwind, shadcn/ui; Node.js 24/26 LTS as build tooling only | Adopt provisionally |
 | UI data | TanStack Query/Table; TS client generated from OpenAPI | Adopt provisionally |
-| Search | PostgreSQL FTS, pg_trgm | Adopt provisionally; benchmark #6; defer OpenSearch |
+| Search | PostgreSQL FTS, pg_trgm | Implemented; historical benchmark #6; defer OpenSearch |
 | Storage | filesystem/S3 adapter | Adopt boundary; provider decision #5 |
 | Video | FFmpeg | Defer unless #13 requires video |
 | AI | Python workers | Defer until justified |
