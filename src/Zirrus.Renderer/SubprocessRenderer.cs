@@ -54,6 +54,7 @@ public sealed class SubprocessRenderer(ParserLimits limits, string? childAssembl
             var stdout = child.StandardOutput.ReadToEndAsync(timeout.Token);
             var stderr = child.StandardError.ReadToEndAsync(timeout.Token);
             var watchdog = WatchMemoryAsync(child, timeout);
+            string output, errors;
             try
             {
                 await using (var stdin = child.StandardInput.BaseStream)
@@ -62,6 +63,12 @@ public sealed class SubprocessRenderer(ParserLimits limits, string? childAssembl
                 }
 
                 await child.WaitForExitAsync(timeout.Token);
+
+                // The child has exited, so its pipes reach end-of-file. The reads share the timeout token, which the
+                // watchdog cancels when it kills the child, so they stay inside this try: a read cancelled that way is
+                // reported as the watchdog's rejection, not as an unexpected OperationCanceledException.
+                output = await stdout;
+                errors = await stderr;
             }
             catch (Exception e) when (e is OperationCanceledException or IOException)
             {
@@ -73,10 +80,7 @@ public sealed class SubprocessRenderer(ParserLimits limits, string? childAssembl
                     : throw new InvalidOperationException("parser closed its input early", e);
             }
 
-            // The child has exited, so its pipes reach end-of-file: finish reading them before stopping the
-            // timeout token they share, or a still-pending read would be cancelled under load.
-            var output = await stdout;
-            var errors = await stderr;
+            // Stop the timeout only after both reads finished, or a still-pending read would be cancelled under load.
             await timeout.CancelAsync();
             if (await watchdog is { } exceeded)
             {
@@ -116,6 +120,7 @@ public sealed class SubprocessRenderer(ParserLimits limits, string? childAssembl
             var stdout = child.StandardOutput.ReadToEndAsync(timeout.Token);
             var stderr = child.StandardError.ReadToEndAsync(timeout.Token);
             var watchdog = WatchMemoryAsync(child, timeout);
+            string output, errors;
             try
             {
                 await using (var stdin = child.StandardInput.BaseStream)
@@ -123,6 +128,10 @@ public sealed class SubprocessRenderer(ParserLimits limits, string? childAssembl
                     await source.CopyToAsync(stdin, timeout.Token);
                 }
                 await child.WaitForExitAsync(timeout.Token);
+
+                // Read inside the try for the same reason as in RenderAsync: the watchdog may cancel the shared token.
+                output = await stdout;
+                errors = await stderr;
             }
             catch (Exception e) when (e is OperationCanceledException or IOException)
             {
@@ -137,8 +146,6 @@ public sealed class SubprocessRenderer(ParserLimits limits, string? childAssembl
                 throw new InvalidOperationException("metadata parser closed its input early", e);
             }
 
-            var output = await stdout;
-            var errors = await stderr;
             await timeout.CancelAsync();
             if (await watchdog is { } exceeded) throw new UnsupportedImageException($"metadata parser {exceeded}");
             if (child.ExitCode == RejectedExitCode) throw new UnsupportedImageException($"metadata: {Truncate(errors)}");
