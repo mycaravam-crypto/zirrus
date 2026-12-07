@@ -143,20 +143,24 @@ public sealed class AuditDigests(ZirrusDbContext db, IOptions<AuditDigestOptions
             return DigestStatus.UnknownKey;
         }
 
-        // A missing event is an authorized retention purge only when the purge function left
-        // append-only evidence for that exact sequence. A missing leading prefix alone proves nothing.
+        if (digest.PreviousSha256 != expectedPrevious
+            || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Sign(key, digest.Sha256)), Encoding.ASCII.GetBytes(digest.Hmac)))
+        {
+            return DigestStatus.Mismatch;
+        }
+
+        // Retention removes complete digest ranges only. The original event hash cannot
+        // be recomputed after a purge, but the stored signature and available chain link must match.
         if (purgedSequences.Count > 0)
         {
-            var eventSequences = events.Select(e => e.Seq).ToHashSet();
-            var validPurgeEvidence = events.Count + purgedSequences.Count == digest.EventCount
-                && purgedSequences.All(seq => seq >= digest.FromSeq && seq <= digest.ToSeq && !eventSequences.Contains(seq));
+            var validPurgeEvidence = events.Count == 0
+                && purgedSequences.Count == digest.EventCount
+                && purgedSequences.All(seq => seq >= digest.FromSeq && seq <= digest.ToSeq);
             return validPurgeEvidence ? DigestStatus.Purged : DigestStatus.Mismatch;
         }
 
         var intact = events.Count == digest.EventCount
-            && digest.PreviousSha256 == expectedPrevious
-            && Hash(digest.PreviousSha256, events) == digest.Sha256
-            && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Sign(key, digest.Sha256)), Encoding.ASCII.GetBytes(digest.Hmac));
+            && Hash(digest.PreviousSha256, events) == digest.Sha256;
         return intact ? DigestStatus.Valid : DigestStatus.Mismatch;
     }
 

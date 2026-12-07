@@ -33,9 +33,9 @@ fi
 psql() { "${compose[@]}" exec -T postgres psql -U zirrus -d zirrus -v ON_ERROR_STOP=1 -At "$@"; }
 
 restart() { "${compose[@]}" start api worker > /dev/null; }
+trap restart EXIT
 echo "backup: stopping api and worker"
 "${compose[@]}" stop api worker > /dev/null
-trap restart EXIT
 
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 "${compose[@]}" exec -T postgres pg_dump -U zirrus -d zirrus -Fc > "$out/db.dump"

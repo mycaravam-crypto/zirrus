@@ -18,6 +18,8 @@ Not included, and backed up separately:
 - **Identity provider data** (Keycloak or another OIDC provider): back it up with that system.
 
 ## Running a backup
+
+Requires Bash, Docker Compose, standard checksum utilities and Python 3 (or the local validation image described in [local-validation.md](local-validation.md)). Set `COMPOSE_FILES` to the space-separated Compose files when using overrides. Do not publish the local corporate-CA validation image.
 1. Run `deploy/backup/backup.sh /srv/backups/zirrus-$(date -u +%Y%m%dT%H%MZ)` on the host, from the repository checkout.
 2. The script stops `api` and `worker`, so no asset, rendition, purge or audit write happens during the checkpoint. The web front end keeps serving the app but API calls fail until the backup ends; run it in a maintenance window. It restarts both services when it finishes or fails.
 3. Before restarting, it checks every manifest entry's SHA-256 against the volume and fails on any mismatch: a backup of a corrupt store is reported, not silently kept.
