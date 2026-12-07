@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-29
 issue: https://github.com/mycaravam-crypto/zirrus/issues/45
 ---
@@ -48,4 +48,4 @@ Each catalog has an immutable, versioned metadata schema (#37). Until now only v
 - The migration is a single UPDATE per catalog. It will need batching if catalogs grow far beyond the #12 reference workload.
 - Type changes stay manual until a product need justifies per-field transforms.
 
-Implemented in #45/#76. Formal ADR approval remains pending; no separate migration infrastructure is planned.
+Implemented in #45/#76. Development architecture approved by the repository owner on 2026-12-07 following #94; no separate migration infrastructure is planned.

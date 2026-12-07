@@ -1,5 +1,5 @@
 # MVP quality baseline and delivery plan
-Issues #12, #13, #14. Development baseline; figures are targets unless explicitly measured. Production acceptance and outstanding owner approvals are tracked in #28.
+Issues #12, #13, #14. Development baseline approved by the repository owner on 2026-12-07 following #94; figures are targets unless explicitly measured. Production acceptance and outstanding production decisions are tracked in #28.
 
 ## Reference workload
 100,000 catalog records, 10,000 representative binary images (remaining records synthetic for query benchmark), median 5 MiB / p95 25 MiB, max 100 MiB, 10 concurrent users, 3 catalogs with mixed permissions; 4 vCPU/16 GiB reference host. Backup capacity separate; size full binary corpus explicitly for recovery drill. Seed deterministic metadata and generated non-sensitive images; include corrupt/oversize and safe EICAR samples.
@@ -20,7 +20,7 @@ Issues #12, #13, #14. Development baseline; figures are targets unless explicitl
 Map Q1/Q2 to performance efficiency, Q3/Q7/Q10 security, Q4/Q5/Q9 reliability, Q6 interaction capability, Q8 maintainability (coverage is supporting evidence only). Unit tests domain, integration real DB/queue/storage, API contract OpenAPI, E2E user journeys, performance/security/recovery release suite. Evidence includes commit, environment, dataset seed, result and reviewer. Historical evidence: [spike](spike-results.md), [search benchmark](search-benchmark.md), W1–W7 in #14 and the CI runs referenced in #28. Current release evidence remains pending; do not treat historical runs as current passes.
 
 ## Development scope
-Must: authenticated catalog-scoped roles; managed image import/quarantine/scan, metadata, categories, search/list/preview/download, deletion/audit, deployment/restore and CI. Should: bulk selection, retry UX, basic operational dashboard. Could: German translation, saved searches. Won't initially: NAS references, versions, workflow engine, public portal, AI, semantic search, OpenSearch, video, multi-tenant SaaS, Cumulus catalog migration (#57, post-MVP development scope; confirm with product owner).
+Must: authenticated catalog-scoped roles; managed image import/quarantine/scan, metadata, categories, search/list/preview/download, deletion/audit, deployment/restore and CI. Should: bulk selection, retry UX, basic operational dashboard. Could: German translation, saved searches. Won't initially: NAS references, versions, workflow engine, public portal, AI, semantic search, OpenSearch, video, multi-tenant SaaS, Cumulus catalog migration (#57, post-MVP).
 
 ## Delivery increments
 | Work package | Depends on | Acceptance evidence | Rough size |
@@ -38,7 +38,7 @@ S/M/L relative sizing only. Native W1–W8 subissues already exist under #14; W1
 
 ## Decision review
 
-The development baseline below reflects the implementation and the direction to prioritize functional completion over production validation. It is not a recorded human approval of every ADR, policy or release gate.
+On 2026-12-07 the repository owner approved the development architecture, scope and Q1–Q10 targets following #94, and authorized transferring production-specific decisions and verification to #28. The review consists of the merged PR, the documented trade-offs and this explicit owner decision; no additional participants or test executions are asserted.
 
 | Area | Development disposition | Remaining owner decision / evidence |
 |---|---|---|
@@ -47,8 +47,8 @@ The development baseline below reflects the implementation and the direction to 
 | Budget (0004) | Existing resources; no additional spend assumed | Budget owner and production cost (#28) |
 | Deployment (0008) | Linux amd64, Compose, managed PostgreSQL 18; no Kubernetes | Supported host versions, capacity and timed restore (#28) |
 | Search (0009) | PostgreSQL FTS; historical Q1/Q3 evidence | Current release check (#28) |
-| Scope (0010) | Image DAM; JPEG/PNG/WebP, 100 MiB, 50 MP; Cumulus import deferred | Product owner scope/quality review (#13) |
-| Schema evolution (0012) | Compatible eager migration; implemented #45/#76 | Formal ADR review |
+| Scope (0010) | Image DAM; JPEG/PNG/WebP, 100 MiB, 50 MP; Cumulus import deferred | Production acceptance (#28) |
+| Schema evolution (0012) | Compatible eager migration; implemented #45/#76 | Current release regression (#28) |
 | Retention | 30-day asset purge approved; manual owner audit purge only | Audit duration/legal basis, backup expiry and key history (#67) |
 
 ## Risks and release boundary
@@ -57,11 +57,11 @@ The development baseline below reflects the implementation and the direction to 
 |---|---|
 | Host outage or data loss | Backup/restore runbook; full-scale RPO/RTO and failed-migration drills in #28 |
 | Authorization, parser or audit defects | Existing isolation and tests; current regression including #92 in #28 |
-| Metadata interoperability | Bounded first-party reader, synthetic regressions; representative corpus #59 |
+| Metadata interoperability | Bounded first-party reader, synthetic regressions; representative corpus plan #59, execution tracked in #28 |
 | Unreviewed redistribution / vulnerability exceptions | License gate, SBOM, notices and expiry-controlled exceptions; owner review #28 |
 | Capacity and accessibility | Q1/Q2 and Q6 reference-host/keyboard checks in #28 |
 | Privacy and restored expired data | Approved asset retention; policy and reconciliation #67 |
 
-Review the proposed ADRs and the product-owner decisions before production. Existing PoC and historical CI evidence are sufficient to inform the design; do not duplicate the tests merely to close a design issue. The release issue #28 remains the single acceptance campaign. Formal architecture review participants and approval have not been fabricated.
+The approved development decisions close the design baseline; the production budget (ADR 0004) remains proposed, explicitly deferred to the budget owner in #28 because there is no production deployment yet. Production license review, host qualification, release ownership/date and verification are assigned to the respective product, security and operations roles in #28. Audit retention policy remains in #67. Existing historical evidence supports design, not release acceptance. #28 remains the single acceptance campaign.
 
 Post-MVP sequence: qualify Cumulus import (#57) when a real source catalog exists; prioritize NAS, richer metadata formats, workflow/versioning, publishing and AI only from user feedback. Revisit scaling when measured thresholds are missed after tuning.

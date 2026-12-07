@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-26
 issue: https://github.com/mycaravam-crypto/zirrus/issues/10
 ---
@@ -25,4 +25,4 @@ Use Linux Docker Engine and Compose v2 on amd64 for the reference development de
 ## Acceptance evidence
 Validate clean-host Compose boot, health, secret handling, network isolation, backup/restore, failed migration recovery and supported architectures. See [deployment](../architecture/deployment-delivery.md#runtime) and [recovery](../architecture/deployment-delivery.md#backuprecovery).
 
-Evidence: historical Compose smoke and small-scale backup/restore in CI (#65); local Docker smoke, authenticated ingestion and isolated PostgreSQL 18 validation in #88. The patched full stack and timed reference-host recovery drill remain release gates in #28. Formal ADR review and production host qualification remain pending.
+Evidence: historical Compose smoke and small-scale backup/restore in CI (#65); local Docker smoke, authenticated ingestion and isolated PostgreSQL 18 validation in #88. The patched full stack and timed reference-host recovery drill remain release gates in #28. Development decision approved by the repository owner on 2026-12-07 following #94; production host qualification remains pending in #28.

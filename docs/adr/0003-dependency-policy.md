@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-26
 issue: https://github.com/mycaravam-crypto/zirrus/issues/2
 ---
@@ -12,7 +12,7 @@ ZIRRUS is Apache-2.0. Distribution may include container images and native binar
 ## Options
 Permissive-only dependencies; permissive-first with reviewed exceptions; unrestricted dependency selection.
 
-## Development policy (production distribution review pending)
+## Decision outcome (development; production distribution review pending)
 First-party APIs first; permissive, maintained open source second; other terms only by documented exception. Default candidates: MIT, BSD-2/3-Clause, Apache-2.0, ISC, PostgreSQL license. Core operation must not require a paid license, registration key, revenue eligibility or vendor service. See [candidate evaluation](../architecture/open-source-dependencies.md).
 
 - Review MPL, LGPL, GPL, AGPL, Artistic and other licenses case by case.
