@@ -35,7 +35,7 @@ internal sealed class NpgsqlJobQueue(NpgsqlDataSource dataSource) : IJobQueue
                    lease_token = gen_random_uuid(), locked_by = @worker
             WHERE id = (
                 SELECT id FROM jobs
-                WHERE (state = 'Ready' AND run_after <= now()) OR (state = 'Running' AND lease_until < now())
+                WHERE (state = 'Ready' AND run_after <= now()) OR (state = 'Running' AND lease_until < now() AND attempts < max_attempts)
                 ORDER BY run_after
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1)
@@ -65,7 +65,7 @@ internal sealed class NpgsqlJobQueue(NpgsqlDataSource dataSource) : IJobQueue
     {
         ArgumentNullException.ThrowIfNull(job);
         await using var command = dataSource.CreateCommand(
-            "UPDATE jobs SET lease_until = now() + @lease WHERE id = @id AND lease_token = @token AND state = 'Running'");
+            "UPDATE jobs SET lease_until = now() + @lease WHERE id = @id AND lease_token = @token AND state = 'Running' AND lease_until > clock_timestamp()");
         command.Parameters.AddWithValue("lease", lease);
         command.Parameters.AddWithValue("id", job.Id);
         command.Parameters.AddWithValue("token", job.LeaseToken);
@@ -82,7 +82,7 @@ internal sealed class NpgsqlJobQueue(NpgsqlDataSource dataSource) : IJobQueue
             UPDATE jobs SET
                 state = CASE WHEN @permanent OR attempts >= max_attempts THEN 'Dead' ELSE 'Ready' END,
                 run_after = now() + @backoff, lease_token = NULL, lease_until = NULL, last_error = @error
-            WHERE id = @id AND lease_token = @token AND state = 'Running'
+            WHERE id = @id AND lease_token = @token AND state = 'Running' AND lease_until > clock_timestamp()
             """);
         command.Parameters.AddWithValue("permanent", permanent);
         command.Parameters.AddWithValue("backoff", BackoffBase * Math.Pow(2, Math.Max(0, job.Attempt - 1)));

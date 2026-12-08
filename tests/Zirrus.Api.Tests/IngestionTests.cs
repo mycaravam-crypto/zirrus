@@ -364,6 +364,14 @@ public sealed class IngestionPipelineTests : IClassFixture<PostgresFixture>, IAs
             await db.Database.ExecuteSqlAsync($"UPDATE jobs SET lease_until = now() - interval '1 second' WHERE id = {stale.Id}", Api.Ct);
         }
 
+        // Expiry itself invalidates ownership, even before a second worker claims the job.
+        var queue = _worker.GetRequiredService<IJobQueue>();
+        Assert.False(await queue.RenewAsync(stale, TimeSpan.FromMinutes(1), Api.Ct));
+        await queue.FailAsync(stale, "expired worker failure", permanent: true, cancellationToken: Api.Ct);
+        Assert.Equal(("Running", 1), await JobAsync(assetId, PipelineStages.Scan));
+        Assert.Equal(StageOutcome.LeaseLost, await RunAsync(stale));
+        Assert.Equal(AssetState.Quarantined, (await LoadAsync(press.Id, assetId)).State);
+
         var current = (await ClaimAsync())!;
         Assert.Equal((stale.Id, 2), (current.Id, current.Attempt));
         Assert.Equal(StageOutcome.LeaseLost, await RunAsync(stale));

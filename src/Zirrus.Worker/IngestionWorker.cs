@@ -97,8 +97,14 @@ internal sealed partial class IngestionWorker(
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stageCancel.IsCancellationRequested)
         {
+        }
+        catch (Exception e)
+        {
+            // Renewal failure leaves ownership uncertain. Stop external side effects promptly.
+            LogLoopError(logger, e);
+            await stageCancel.CancelAsync();
         }
     }
 

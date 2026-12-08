@@ -41,11 +41,11 @@ internal sealed class IngestionStore(ZirrusDbContext db) : IIngestionStore
     {
         ArgumentNullException.ThrowIfNull(job);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await FlushAsync(cancellationToken);
+        // Fence the job row before flushing business changes. The row stays locked until commit.
         var completed = await db.Database.ExecuteSqlAsync(
             $"""
             UPDATE jobs SET state = 'Done', completed_at = now(), lease_token = NULL, lease_until = NULL
-            WHERE id = {job.Id} AND lease_token = {job.LeaseToken} AND state = 'Running'
+            WHERE id = {job.Id} AND lease_token = {job.LeaseToken} AND state = 'Running' AND lease_until > clock_timestamp()
             """,
             cancellationToken);
         if (completed != 1)
@@ -54,6 +54,7 @@ internal sealed class IngestionStore(ZirrusDbContext db) : IIngestionStore
             return false;
         }
 
+        await FlushAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return true;
     }
