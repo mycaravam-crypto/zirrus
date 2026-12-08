@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Zirrus.Application.Ingestion;
 using Zirrus.Infrastructure.Ingestion;
@@ -55,10 +56,16 @@ internal static class RenderOne
         }
     }
 
-    /// <summary>Peak resident set size (VmHWM) of this process on Linux; null elsewhere.</summary>
+    /// <summary>Peak resident memory of this process: VmHWM on Linux, peak working set on Windows; null on other platforms.</summary>
     /// <returns>Bytes, or null.</returns>
     internal static long? PeakRssBytes()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            using var process = Process.GetCurrentProcess();
+            return process.PeakWorkingSet64;
+        }
+
         const string status = "/proc/self/status";
         if (!File.Exists(status))
         {
