@@ -133,6 +133,31 @@ public sealed class IdempotencyTests(PostgresFixture fixture) : IClassFixture<Po
         Assert.NotEqual(expected, await HashAsync("b1", "--b1\r\nfile-contenT\r\n--b1--", [int.MaxValue]));
     }
 
+    [Fact]
+    public async Task Revoked_or_downgraded_editors_cannot_replay_a_metadata_receipt()
+    {
+        var catalog = await Seed.CatalogAsync(fixture, ("erin", CatalogRole.Editor));
+        var asset = await Seed.AssetAsync(fixture, catalog);
+        using var erin = fixture.Api.ClientAs("erin");
+        using var admin = fixture.Api.ClientAs("alice,admin");
+        var path = $"/api/v1/catalogs/{catalog.Id}/assets/{asset.Id}/metadata";
+        var membership = $"/api/v1/catalogs/{catalog.Id}/members/erin";
+        var key = Guid.NewGuid().ToString();
+        var etag = $"\"{asset.Revision}\"";
+        using var first = await SendAsync(erin, HttpMethod.Put, path, key, new { title = "Harbour" }, ifMatch: etag);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        using var downgrade = await SendAsync(admin, HttpMethod.Put, membership, Guid.NewGuid().ToString(), new { role = "viewer" });
+        Assert.Equal(HttpStatusCode.OK, downgrade.StatusCode);
+        using var denied = await SendAsync(erin, HttpMethod.Put, path, key, new { title = "Harbour" }, ifMatch: etag);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        Assert.False(denied.Headers.Contains(Idempotency.ReplayedHeader));
+        using var revoke = await SendAsync(admin, HttpMethod.Delete, membership, Guid.NewGuid().ToString());
+        Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
+        using var revoked = await SendAsync(erin, HttpMethod.Put, path, key, new { title = "Harbour" }, ifMatch: etag);
+        Assert.Equal(HttpStatusCode.NotFound, revoked.StatusCode);
+        Assert.False(revoked.Headers.Contains(Idempotency.ReplayedHeader));
+    }
+
     private static async Task<byte[]> HashAsync(string boundary, string body, int[] chunks)
     {
         var request = new DefaultHttpContext().Request;

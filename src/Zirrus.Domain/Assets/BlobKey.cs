@@ -34,6 +34,16 @@ public readonly record struct BlobKey
         return new($"renditions/{catalogId:N}/{assetId:N}/{kind}-v{pipelineVersion}");
     }
 
+    /// <summary>Immutable rendition key scoped to the job lease that produced it.</summary>
+    /// <param name="catalogId">Owning catalog.</param>
+    /// <param name="assetId">Asset.</param>
+    /// <param name="kind">Rendition kind.</param>
+    /// <param name="pipelineVersion">Pipeline version.</param>
+    /// <param name="attempt">Lease token.</param>
+    /// <returns>The key.</returns>
+    public static BlobKey ForRenditionAttempt(Guid catalogId, Guid assetId, string kind, int pipelineVersion, Guid attempt) =>
+        new($"{ForRendition(catalogId, assetId, kind, pipelineVersion).Value}-{attempt:N}");
+
     /// <summary>Parses a stored key, accepting only the generated alphabet.</summary>
     /// <param name="value">Key text.</param>
     /// <returns>The key.</returns>

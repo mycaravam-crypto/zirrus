@@ -133,21 +133,12 @@ public sealed class IngestionPipeline(
         var now = time.GetUtcNow();
         foreach (var image in images)
         {
-            var key = BlobKey.ForRendition(asset.CatalogId, asset.Id, image.Spec.Kind, PipelineStages.Version);
-            StoredBlob stored;
-            try
-            {
-                stored = await blobs.PutAsync(key, new MemoryStream(image.Content.ToArray(), writable: false), null, cancellationToken);
-            }
-            catch (BlobConflictException)
-            {
-                // An earlier, interrupted attempt left a different encoding; renditions are derived, so replace it.
-                await blobs.DeleteAsync(key, cancellationToken);
-                stored = await blobs.PutAsync(key, new MemoryStream(image.Content.ToArray(), writable: false), null, cancellationToken);
-            }
+            var key = BlobKey.ForRenditionAttempt(asset.CatalogId, asset.Id, image.Spec.Kind, PipelineStages.Version, job.LeaseToken);
+            using var content = new MemoryStream(image.Content.ToArray(), writable: false);
+            var stored = await blobs.PutAsync(key, content, null, cancellationToken);
 
             store.AddOrReplace(Rendition.Create(asset, image.Spec.Kind, PipelineStages.Version, image.Spec.MediaType,
-                image.Width, image.Height, stored.SizeBytes, stored.Sha256, now));
+                image.Width, image.Height, stored.SizeBytes, stored.Sha256, now, job.LeaseToken));
         }
 
         if (embedded is not null)
@@ -169,7 +160,7 @@ public sealed class IngestionPipeline(
         if ((permanent || job.IsLastAttempt) && asset.State == AssetState.Processing)
         {
             asset.Fail(error, time.GetUtcNow());
-            await store.SaveChangesAsync(cancellationToken);
+            return await store.FailTerminalAsync(job, error, cancellationToken) ? StageOutcome.Retrying : StageOutcome.LeaseLost;
         }
 
         await queue.FailAsync(job, error, permanent, cancellationToken);

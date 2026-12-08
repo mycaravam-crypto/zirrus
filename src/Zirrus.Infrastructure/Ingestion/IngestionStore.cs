@@ -60,6 +60,30 @@ internal sealed class IngestionStore(ZirrusDbContext db) : IIngestionStore
     }
 
     /// <inheritdoc />
+    public async Task<bool> FailTerminalAsync(ClaimedJob job, string error, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var updated = await db.Database.ExecuteSqlAsync(
+            $"""
+            UPDATE jobs SET state = 'Dead', lease_token = NULL, lease_until = NULL,
+                last_error = {(error.Length > 2000 ? error[..2000] : error)}
+            WHERE id = {job.Id} AND lease_token = {job.LeaseToken} AND state = 'Running' AND lease_until > clock_timestamp()
+            """, cancellationToken);
+        if (updated != 1)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return false;
+        }
+
+        // Do not publish any staged renditions or follow-up jobs on failure.
+        _renditions.Clear();
+        _jobs.Clear();
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<Guid>> FindDuplicatesAsync(Guid catalogId, string sha256, Guid exceptAssetId, CancellationToken cancellationToken) =>
         await db.Assets.AsNoTracking()
             .Where(a => a.CatalogId == catalogId && a.Sha256 == sha256 && a.Id != exceptAssetId

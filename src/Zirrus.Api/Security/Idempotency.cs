@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Net.Http.Headers;
 using Zirrus.Application.Identity;
+using Zirrus.Application.Catalogs;
 using Zirrus.Application.Idempotency;
 
 namespace Zirrus.Api.Security;
@@ -70,6 +71,17 @@ internal static class Idempotency
         var existing = await store.ClaimAsync(subject, key, now, now - Window, http.RequestAborted);
         if (existing is not null)
         {
+            // A receipt is not an authorization grant. All current catalog-scoped commands require edit access.
+            if (http.Request.RouteValues.TryGetValue("catalogId", out var routeCatalog)
+                && Guid.TryParse(routeCatalog?.ToString(), out var catalogId))
+            {
+                var access = services.GetRequiredService<CatalogAccess>();
+                if (!await access.CanEditAsync(catalogId, http.RequestAborted))
+                {
+                    return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Catalog not found.");
+                }
+            }
+
             return await ReplayAsync(http, existing, fingerprint);
         }
 

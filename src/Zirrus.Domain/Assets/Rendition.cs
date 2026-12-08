@@ -15,13 +15,15 @@ public sealed class Rendition
         Kind = StorageKey = MediaType = Sha256 = string.Empty;
     }
 
-    private Rendition(Asset asset, string kind, int pipelineVersion, string mediaType, int width, int height, long sizeBytes, string sha256, DateTimeOffset now)
+    private Rendition(Asset asset, string kind, int pipelineVersion, string mediaType, int width, int height, long sizeBytes, string sha256, DateTimeOffset now, Guid? attempt)
     {
         CatalogId = asset.CatalogId;
         AssetId = asset.Id;
         Kind = kind;
         PipelineVersion = pipelineVersion;
-        StorageKey = BlobKey.ForRendition(asset.CatalogId, asset.Id, kind, pipelineVersion).Value;
+        StorageKey = (attempt is { } token
+            ? BlobKey.ForRenditionAttempt(asset.CatalogId, asset.Id, kind, pipelineVersion, token)
+            : BlobKey.ForRendition(asset.CatalogId, asset.Id, kind, pipelineVersion)).Value;
         MediaType = mediaType;
         Width = width;
         Height = height;
@@ -73,8 +75,9 @@ public sealed class Rendition
     /// <param name="sizeBytes">Stored size.</param>
     /// <param name="sha256">Lowercase hex SHA-256 from the store.</param>
     /// <param name="now">Current time.</param>
+    /// <param name="attempt">Optional lease token for immutable publication.</param>
     /// <returns>The rendition.</returns>
-    public static Rendition Create(Asset asset, string kind, int pipelineVersion, string mediaType, int width, int height, long sizeBytes, string sha256, DateTimeOffset now)
+    public static Rendition Create(Asset asset, string kind, int pipelineVersion, string mediaType, int width, int height, long sizeBytes, string sha256, DateTimeOffset now, Guid? attempt = null)
     {
         ArgumentNullException.ThrowIfNull(asset);
         ArgumentNullException.ThrowIfNull(mediaType);
@@ -88,7 +91,7 @@ public sealed class Rendition
             throw new ArgumentException("SHA-256 must be 64 lowercase hex characters.", nameof(sha256));
         }
 
-        return new Rendition(asset, kind, pipelineVersion, mediaType, width, height, sizeBytes, sha256, now);
+        return new Rendition(asset, kind, pipelineVersion, mediaType, width, height, sizeBytes, sha256, now, attempt);
     }
 
     /// <summary>Validates a rendition kind.</summary>

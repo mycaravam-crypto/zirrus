@@ -186,7 +186,8 @@ public sealed class IngestionUseCaseTests
         Assert.Equal(StageOutcome.Retrying, await Pipeline().RunAsync(Job(asset, PipelineStages.Process, attempt: 4), Ct));
         Assert.Equal(AssetState.Failed, asset.State);
         Assert.StartsWith("process: InvalidOperationException", asset.StatusReason, StringComparison.Ordinal);
-        Assert.All(_queue.Failures, f => Assert.False(f.Permanent));
+        Assert.False(Assert.Single(_queue.Failures).Permanent);
+        Assert.Equal(1, _store.TerminalFailures);
     }
 
     [Fact]
@@ -199,13 +200,13 @@ public sealed class IngestionUseCaseTests
     }
 
     [Fact]
-    public async Task A_different_leftover_rendition_is_replaced_and_a_lost_lease_is_reported()
+    public async Task A_leftover_rendition_is_not_overwritten_by_a_lost_lease()
     {
         var asset = ProcessingAsset();
         _blobs.Content[BlobKey.ForRendition(asset.CatalogId, asset.Id, "thumbnail", PipelineStages.Version)] = [9, 9, 9];
         _store.LeaseHeld = false;
         Assert.Equal(StageOutcome.LeaseLost, await Pipeline().RunAsync(Job(asset, PipelineStages.Process), Ct));
-        Assert.Equal([1, 2], _blobs.Content[BlobKey.ForRendition(asset.CatalogId, asset.Id, "thumbnail", PipelineStages.Version)]);
+        Assert.Equal([9, 9, 9], _blobs.Content[BlobKey.ForRendition(asset.CatalogId, asset.Id, "thumbnail", PipelineStages.Version)]);
     }
 
     [Fact]
@@ -325,6 +326,8 @@ public sealed class IngestionUseCaseTests
 
         public int Completed { get; private set; }
 
+        public int TerminalFailures { get; private set; }
+
         public Task<Asset?> FindAssetAsync(Guid catalogId, Guid assetId, CancellationToken cancellationToken) =>
             Task.FromResult(Assets.SingleOrDefault(a => a.CatalogId == catalogId && a.Id == assetId));
 
@@ -343,6 +346,12 @@ public sealed class IngestionUseCaseTests
         public Task<bool> CompleteAsync(ClaimedJob job, CancellationToken cancellationToken)
         {
             Completed += LeaseHeld ? 1 : 0;
+            return Task.FromResult(LeaseHeld);
+        }
+
+        public Task<bool> FailTerminalAsync(ClaimedJob job, string error, CancellationToken cancellationToken)
+        {
+            TerminalFailures += LeaseHeld ? 1 : 0;
             return Task.FromResult(LeaseHeld);
         }
 
