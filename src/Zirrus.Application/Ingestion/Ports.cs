@@ -86,10 +86,10 @@ public interface IIngestionStore
 
     /// <summary>Atomically records terminal asset failure and dead-letters the job while its lease is valid.</summary>
     /// <param name="job">Claimed job.</param>
-    /// <param name="error">Failure detail.</param>
+    /// <param name="errorDetail">Failure detail.</param>
     /// <param name="cancellationToken">Cancels the commit.</param>
     /// <returns>False when the lease was lost.</returns>
-    Task<bool> FailTerminalAsync(ClaimedJob job, string error, CancellationToken cancellationToken);
+    Task<bool> FailTerminalAsync(ClaimedJob job, string errorDetail, CancellationToken cancellationToken);
 
     /// <summary>IDs of other non-deleted assets in the catalog with the same checksum.</summary>
     /// <param name="catalogId">Catalog.</param>

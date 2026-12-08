@@ -60,13 +60,13 @@ internal sealed class IngestionStore(ZirrusDbContext db) : IIngestionStore
     }
 
     /// <inheritdoc />
-    public async Task<bool> FailTerminalAsync(ClaimedJob job, string error, CancellationToken cancellationToken)
+    public async Task<bool> FailTerminalAsync(ClaimedJob job, string errorDetail, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var updated = await db.Database.ExecuteSqlAsync(
             $"""
             UPDATE jobs SET state = 'Dead', lease_token = NULL, lease_until = NULL,
-                last_error = {(error.Length > 2000 ? error[..2000] : error)}
+                last_error = {(errorDetail.Length > 2000 ? errorDetail[..2000] : errorDetail)}
             WHERE id = {job.Id} AND lease_token = {job.LeaseToken} AND state = 'Running' AND lease_until > clock_timestamp()
             """, cancellationToken);
         if (updated != 1)

@@ -349,7 +349,7 @@ public sealed class IngestionUseCaseTests
             return Task.FromResult(LeaseHeld);
         }
 
-        public Task<bool> FailTerminalAsync(ClaimedJob job, string error, CancellationToken cancellationToken)
+        public Task<bool> FailTerminalAsync(ClaimedJob job, string errorDetail, CancellationToken cancellationToken)
         {
             TerminalFailures += LeaseHeld ? 1 : 0;
             return Task.FromResult(LeaseHeld);
