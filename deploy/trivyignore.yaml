@@ -114,3 +114,18 @@ vulnerabilities:
     paths: ["usr/bin/caddy"]
     statement: "Caddy 2.11.9 binary, HTML parser not used by the ZIRRUS Caddyfile. Owner: mycaravam-crypto. Bump Caddy when released."
     expired_at: 2027-01-31
+  # glibc (libc6 / libc-bin) in the .NET noble-chiseled images (api, migrate, renderer, worker) and in
+  # postgres:18: privilege escalation in AT_SECURE (setuid/setgid) programs. First reviewed 2026-12-11: the
+  # newest aspnet and runtime-deps 10.0-noble-chiseled images (2026-12-08) still ship 2.39-0ubuntu8.12 and
+  # postgres:18 has not been rebuilt. The chiseled images have no shell and no setuid binaries and run as a
+  # non-root user; postgres uses gosu (root dropping privileges), not a setuid program. OS packages have no
+  # file path, so the entry matches the CVE in every image. Bump the base digests when fixed images appear.
+  - id: CVE-2026-136270
+    statement: "glibc AT_SECURE privilege escalation; no setuid programs in the affected images, no fixed upstream image yet. Owner: mycaravam-crypto."
+    expired_at: 2027-01-31
+  # caddy:2.11.9-alpine (newest release as of 2026-12-11): klauspost/compress zstd 1.20.1 in the Caddy binary.
+  # Fixed in 1.20.2, which no Caddy release includes yet. Bump Caddy when one does.
+  - id: CVE-2026-116591
+    paths: ["usr/bin/caddy"]
+    statement: "Caddy 2.11.9 binary, zstd in klauspost/compress 1.20.1; no Caddy release with 1.20.2 yet. Owner: mycaravam-crypto. Bump Caddy when released."
+    expired_at: 2027-01-31
