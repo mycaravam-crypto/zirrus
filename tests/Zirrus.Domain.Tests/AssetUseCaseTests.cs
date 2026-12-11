@@ -319,6 +319,115 @@ public sealed class AssetUseCaseTests
     }
 
     [Fact]
+    public async Task Revoke_and_reopen_are_audited_under_their_own_actions()
+    {
+        _assets.Items.Add(_held);
+        var review = Review("rita");
+        await review.DecideAsync(_press.Id, _held.Id, ReviewDecision.Reject, "blurry", _held.Revision, Ct);
+        await review.DecideAsync(_press.Id, _held.Id, ReviewDecision.Reopen, null, _held.Revision, Ct);
+        await review.DecideAsync(_press.Id, _held.Id, ReviewDecision.Approve, null, _held.Revision, Ct);
+        await review.DecideAsync(_press.Id, _held.Id, ReviewDecision.Revoke, "rights", _held.Revision, Ct);
+        Assert.Equal([AuditActions.ReviewReject, AuditActions.ReviewReopen, AuditActions.ReviewApprove, AuditActions.ReviewRevoke], _audit.Entries.Select(e => e.Action));
+        Assert.Equal(ReviewStatus.Pending, _held.ReviewStatus);
+    }
+
+    [Theory]
+    [InlineData("oscar")]
+    [InlineData(null)]
+    public async Task Outsiders_learn_nothing_from_history_or_queue(string? who)
+    {
+        _assets.Items.Add(_held);
+        Assert.Equal(OperationStatus.NotFound, (await Review(who).HistoryAsync(_press.Id, _held.Id, Ct)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Review(who).QueueAsync(_press.Id, null, null, Ct)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Review(who).DecideAsync(_press.Id, _held.Id, ReviewDecision.Resubmit, null, _held.Revision, Ct)).Status);
+    }
+
+    [Fact]
+    public async Task History_of_a_missing_or_held_asset_is_not_found_for_viewers()
+    {
+        _assets.Items.Add(_held);
+        Assert.Equal(OperationStatus.NotFound, (await Review("victor").HistoryAsync(_press.Id, _held.Id, Ct)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Review("erin").HistoryAsync(_press.Id, Guid.NewGuid(), Ct)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Review("rita").DecideAsync(_press.Id, Guid.NewGuid(), ReviewDecision.Approve, null, 1, Ct)).Status);
+    }
+
+    [Fact]
+    public async Task Viewers_cannot_resubmit_a_published_asset()
+    {
+        Assert.Equal(OperationStatus.Forbidden, (await Review("victor").DecideAsync(_press.Id, _active.Id, ReviewDecision.Resubmit, null, _active.Revision, Ct)).Status);
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(201)]
+    public async Task The_queue_rejects_limits_out_of_range(int limit) =>
+        Assert.Equal(OperationStatus.Invalid, (await Review("rita").QueueAsync(_press.Id, null, limit, Ct)).Status);
+
+    [Fact]
+    public async Task The_queue_pages_with_a_cursor_and_rejects_foreign_cursors()
+    {
+        _assets.Items.Add(_held);
+        var second = Asset.Start(_press, "d.jpg", "image/jpeg", "erin", Now);
+        second.MarkStored(Sha, 3, Now);
+        second.BeginProcessing(Now);
+        second.Activate(Now.AddMinutes(1), requiresApproval: true);
+        _assets.Items.Add(second);
+
+        var first = (await Review("rita").QueueAsync(_press.Id, null, 1, Ct)).Value!;
+        Assert.Single(first.Items);
+        Assert.NotNull(first.NextCursor);
+        var rest = await Review("rita").QueueAsync(_press.Id, first.NextCursor, 1, Ct);
+        Assert.Equal(OperationStatus.Ok, rest.Status);
+
+        Assert.Equal(OperationStatus.Invalid, (await Review("rita").QueueAsync(_press.Id, "not-a-cursor", null, Ct)).Status);
+        var ratingCursor = new AssetListPosition(Now, Guid.NewGuid(), 4.5m).Encode();
+        Assert.Equal(OperationStatus.Invalid, (await Review("rita").QueueAsync(_press.Id, ratingCursor, null, Ct)).Status);
+    }
+
+    [Theory]
+    [InlineData("not-required", ReviewStatus.NotRequired)]
+    [InlineData("changes-requested", ReviewStatus.ChangesRequested)]
+    [InlineData("approved", ReviewStatus.Approved)]
+    public void Review_status_names_round_trip(string name, ReviewStatus status)
+    {
+        Assert.True(ReviewStatusNames.TryParse(name, out var parsed));
+        Assert.Equal((status, name), (parsed, ReviewStatusNames.Of(parsed)));
+    }
+
+    [Theory]
+    [InlineData("maybe")]
+    [InlineData("Pending")]
+    [InlineData(null)]
+    public void Unknown_review_status_names_are_refused(string? name) => Assert.False(ReviewStatusNames.TryParse(name, out _));
+
+    [Theory]
+    [InlineData(ReviewDecision.ApprovalDisabled, "approval-disabled")]
+    [InlineData(ReviewDecision.RequestChanges, "request-changes")]
+    [InlineData(ReviewDecision.Resubmit, "resubmit")]
+    public void Decisions_have_kebab_case_names(ReviewDecision decision, string name) => Assert.Equal(name, ReviewStatusNames.Of(decision));
+
+    [Theory]
+    [InlineData("erin", OperationStatus.Ok)]
+    [InlineData("rita", OperationStatus.Ok)]
+    [InlineData("victor", OperationStatus.NotFound)]
+    [InlineData("oscar", OperationStatus.NotFound)]
+    public async Task Only_editors_download_an_asset_held_for_review(string who, OperationStatus expected)
+    {
+        _assets.Items.Add(_held);
+        var original = await For(who).OpenOriginalAsync(_press.Id, _held.Id, null, Ct);
+        Assert.Equal(expected, original.Status);
+        if (original.Value is { } content)
+        {
+            Assert.Equal(("image/jpeg", "c.jpg"), (content.MediaType, content.FileName));
+            await content.Read.DisposeAsync();
+        }
+
+        // No rendition exists yet: not found for everyone.
+        Assert.Equal(OperationStatus.NotFound, (await For(who).OpenRenditionAsync(_press.Id, _held.Id, "thumbnail", Ct)).Status);
+    }
+
+    [Fact]
     public async Task Decision_errors_map_to_precondition_conflict_and_invalid()
     {
         _assets.Items.Add(_held);
@@ -668,7 +777,8 @@ public sealed class AssetUseCaseTests
 
         public Task<StoredBlob> PutAsync(BlobKey key, Stream content, string? expectedSha256, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task<BlobRead?> OpenAsync(BlobKey key, ByteRange? range, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<BlobRead?> OpenAsync(BlobKey key, ByteRange? range, CancellationToken cancellationToken) =>
+            Task.FromResult<BlobRead?>(new BlobRead(new MemoryStream([1, 2, 3]), 0, 3, 3));
 
         public Task<BlobInfo?> StatAsync(BlobKey key, CancellationToken cancellationToken) =>
             Task.FromResult(Sizes.TryGetValue(key, out var size) ? new BlobInfo(key, size, Now) : null);
