@@ -31,11 +31,12 @@ async function openAsset(page: Page, fileName: string) {
   return pane;
 }
 
-/** Waits for a modal's opening transition before axe measures colors. */
+/** Waits for a modal and its opening transition (overlay and content) before axe measures colors. */
 async function settledDialog(page: Page, name: string) {
   const dialog = page.getByRole("dialog", { name });
   await expect(dialog).toBeVisible();
-  await page.waitForTimeout(500);
+  // getAnimations() includes CSS transitions; the overlay is outside the dialog, so wait page-wide.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((animation) => animation.finished)));
   return dialog;
 }
 
