@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 0 # check --since needs the pull request's base commit
           persist-credentials: false
       # Pinned to a release commit: the action refuses branches and installs the scanner published with that release.
-      - uses: mycaravam-crypto/docwizz@1eec36abc2864a6c77788398e3a748c08185118a # v0.7.144
+      - uses: mycaravam-crypto/docwizz@433b3d56ea6d9e9e20a187fc46dece52c462b0f9 # v0.7.146
         with:
           path: .
           fail: 'true'
