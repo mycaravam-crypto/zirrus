@@ -219,8 +219,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List a catalog's assets, newest first (viewers see active assets only)
-         * @description Cursor pagination: pass nextCursor from the previous page; limit 1–200, default 50. Optional q, categoryId and metadata (JSON object containment) filters; filtered results contain active assets only.
+         * List a catalog's assets, newest first or by rating (viewers see active assets only)
+         * @description Cursor pagination: pass nextCursor from the previous page with the same sort; limit 1–200, default 50. Optional q, categoryId, metadata (JSON object containment) and minRating (1–5, average stars) filters; filtered results contain active assets only. sort is newest (default) or rating (highest average first, unrated last).
          */
         get: operations["ListAssets"];
         put?: never;
@@ -244,7 +244,7 @@ export interface paths {
         };
         /**
          * Count matching active assets, in total and per category
-         * @description Takes the same q, categoryId and metadata filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.
+         * @description Takes the same q, categoryId, metadata and minRating filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.
          */
         get: operations["GetAssetFacets"];
         put?: never;
@@ -329,6 +329,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set your rating of an active asset (1–5 stars)
+         * @description Anyone who can see the asset may rate it, viewers included. One rating per user; setting it again replaces it. Does not change the asset's ETag.
+         */
+        put: operations["RateAsset"];
+        post?: never;
+        /** Remove your rating of an active asset */
+        delete: operations["ClearAssetRating"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalogs/{catalogId}/assets/{assetId}/metadata": {
         parameters: {
             query?: never;
@@ -397,6 +418,8 @@ export interface components {
              * @description Last change (UTC).
              */
             updatedAt: string;
+            /** @description Rating summary, including the caller's own rating. */
+            rating: components["schemas"]["RatingSummary"];
         };
         /** @description Counts for a search, scoped exactly like its results (catalog, active assets, filters). */
         AssetFacets: {
@@ -408,7 +431,7 @@ export interface components {
             /** @description Matching assets per category, largest first (at most int AssetFacets.MaxCategories). */
             categories: components["schemas"]["CategoryFacet"][];
         };
-        /** @description One page of a catalog's assets, newest first. */
+        /** @description One page of a catalog's assets. */
         AssetPage: {
             /** @description Assets on this page. */
             items: components["schemas"]["AssetSummary"][];
@@ -445,6 +468,8 @@ export interface components {
              * @description Last change (UTC).
              */
             updatedAt: string;
+            /** @description Rating summary; the caller's own rating (mine) is always null in lists. */
+            rating: components["schemas"]["RatingSummary"];
         };
         /** @description A catalog member as returned to administrators. */
         CatalogMember: {
@@ -575,6 +600,32 @@ export interface components {
             status?: null | number | string;
             detail?: null | string;
             instance?: null | string;
+        };
+        /** @description Body of `PUT …/rating`. */
+        RatingRequest: {
+            /**
+             * Format: int32
+             * @description Stars, 1–5.
+             */
+            stars: number | string;
+        };
+        /** @description Per-user ratings of an asset (ADR 0013). */
+        RatingSummary: {
+            /**
+             * Format: int32
+             * @description Number of ratings.
+             */
+            count: number | string;
+            /**
+             * Format: double
+             * @description Average stars rounded to three decimals, or null when unrated.
+             */
+            average: null | number | string;
+            /**
+             * Format: int32
+             * @description The caller's own stars, or null (always null in lists).
+             */
+            mine: null | number | string;
         };
         /** @description Request to rename a category. */
         RenameCategoryRequest: {
@@ -1320,6 +1371,8 @@ export interface operations {
                 q?: string;
                 categoryId?: string;
                 metadata?: string;
+                minRating?: number | string;
+                sort?: string;
             };
             header?: never;
             path: {
@@ -1435,6 +1488,7 @@ export interface operations {
                 q?: string;
                 categoryId?: string;
                 metadata?: string;
+                minRating?: number | string;
             };
             header?: never;
             path: {
@@ -1752,6 +1806,83 @@ export interface operations {
             };
             /** @description Precondition Required */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    RateAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                catalogId: string;
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RatingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingSummary"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ClearAssetRating: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                catalogId: string;
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingSummary"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

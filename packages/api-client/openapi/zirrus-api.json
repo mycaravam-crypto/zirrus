@@ -989,8 +989,8 @@
         "tags": [
           "Assets"
         ],
-        "summary": "List a catalog's assets, newest first (viewers see active assets only)",
-        "description": "Cursor pagination: pass nextCursor from the previous page; limit 1–200, default 50. Optional q, categoryId and metadata (JSON object containment) filters; filtered results contain active assets only.",
+        "summary": "List a catalog's assets, newest first or by rating (viewers see active assets only)",
+        "description": "Cursor pagination: pass nextCursor from the previous page with the same sort; limit 1–200, default 50. Optional q, categoryId, metadata (JSON object containment) and minRating (1–5, average stars) filters; filtered results contain active assets only. sort is newest (default) or rating (highest average first, unrated last).",
         "operationId": "ListAssets",
         "parameters": [
           {
@@ -1038,6 +1038,25 @@
           },
           {
             "name": "metadata",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "minRating",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "sort",
             "in": "query",
             "schema": {
               "type": "string"
@@ -1175,7 +1194,7 @@
           "Assets"
         ],
         "summary": "Count matching active assets, in total and per category",
-        "description": "Takes the same q, categoryId and metadata filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.",
+        "description": "Takes the same q, categoryId, metadata and minRating filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.",
         "operationId": "GetAssetFacets",
         "parameters": [
           {
@@ -1207,6 +1226,18 @@
             "in": "query",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "minRating",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
             }
           }
         ],
@@ -1657,6 +1688,127 @@
         }
       }
     },
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/rating": {
+      "put": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Set your rating of an active asset (1–5 stars)",
+        "description": "Anyone who can see the asset may rate it, viewers included. One rating per user; setting it again replaces it. Does not change the asset's ETag.",
+        "operationId": "RateAsset",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Remove your rating of an active asset",
+        "operationId": "ClearAssetRating",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalogs/{catalogId}/assets/{assetId}/metadata": {
       "put": {
         "tags": [
@@ -1792,7 +1944,8 @@
           "metadata",
           "revision",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "rating"
         ],
         "type": "object",
         "properties": {
@@ -1864,6 +2017,10 @@
             "type": "string",
             "description": "Last change (UTC).",
             "format": "date-time"
+          },
+          "rating": {
+            "description": "Rating summary, including the caller's own rating.",
+            "$ref": "#/components/schemas/RatingSummary"
           }
         },
         "description": "Asset as returned by the API."
@@ -1916,7 +2073,7 @@
             "description": "Opaque cursor for the next page, or null at the end."
           }
         },
-        "description": "One page of a catalog's assets, newest first."
+        "description": "One page of a catalog's assets."
       },
       "AssetSummary": {
         "required": [
@@ -1927,7 +2084,8 @@
           "state",
           "statusReason",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "rating"
         ],
         "type": "object",
         "properties": {
@@ -1974,6 +2132,10 @@
             "type": "string",
             "description": "Last change (UTC).",
             "format": "date-time"
+          },
+          "rating": {
+            "description": "Rating summary; the caller's own rating (mine) is always null in lists.",
+            "$ref": "#/components/schemas/RatingSummary"
           }
         },
         "description": "An asset in a list (grid view)."
@@ -2260,6 +2422,64 @@
             ]
           }
         }
+      },
+      "RatingRequest": {
+        "required": [
+          "stars"
+        ],
+        "type": "object",
+        "properties": {
+          "stars": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Stars, 1–5.",
+            "format": "int32"
+          }
+        },
+        "description": "Body of `PUT …/rating`."
+      },
+      "RatingSummary": {
+        "required": [
+          "count",
+          "average",
+          "mine"
+        ],
+        "type": "object",
+        "properties": {
+          "count": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Number of ratings.",
+            "format": "int32"
+          },
+          "average": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "description": "Average stars rounded to three decimals, or null when unrated.",
+            "format": "double"
+          },
+          "mine": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "The caller's own stars, or null (always null in lists).",
+            "format": "int32"
+          }
+        },
+        "description": "Per-user ratings of an asset (ADR 0013)."
       },
       "RenameCategoryRequest": {
         "required": [

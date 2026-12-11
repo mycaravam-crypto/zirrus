@@ -70,6 +70,8 @@ public static class DependencyInjection
         services.AddScoped<CategoryManagement>();
         services.AddScoped<IAssetStore, AssetStore>();
         services.AddScoped<AssetUseCases>();
+        services.AddScoped<IAssetRatingStore, AssetRatingStore>();
+        services.AddScoped<RateAsset>();
         services.AddScoped<IAssetDeletionStore, AssetDeletionStore>();
         services.AddScoped<DeleteAsset>();
         services.AddScoped<IStorageInventory, StorageInventory>();

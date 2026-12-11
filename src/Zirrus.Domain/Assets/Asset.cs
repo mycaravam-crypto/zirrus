@@ -103,6 +103,18 @@ public sealed class Asset
     /// <summary>Metadata extracted from the file (EXIF/IPTC/XMP), kept apart from user edits.</summary>
     public string? EmbeddedMetadata { get; private set; }
 
+    /// <summary>
+    /// Number of user ratings (ADR 0013). Maintained by the rating store in the same transaction as the
+    /// rating rows; ratings never change <see cref="Revision"/>, so they cannot invalidate an edit's ETag.
+    /// </summary>
+    public int RatingCount { get; private set; }
+
+    /// <summary>Sum of all user ratings' stars; see <see cref="RatingCount"/>.</summary>
+    public int RatingSum { get; private set; }
+
+    /// <summary>Average stars rounded to three decimals, 0 when unrated; computed by the database for sorting and filtering.</summary>
+    public decimal RatingAverage { get; private set; }
+
     /// <summary>Optimistic concurrency revision; the API exposes it as the ETag.</summary>
     public int Revision { get; private set; }
 

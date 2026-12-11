@@ -50,14 +50,14 @@ For ratings:
 - **Enabling approval** on a catalog leaves existing assets `NotRequired`; only assets activated afterwards start `Pending`.
 - **Disabling approval** moves `Pending` and `ChangesRequested` assets to `Approved` in the same transaction as the setting change (eager, as in ADR 0012), so readers never consult the catalog setting to decide visibility. `Rejected` assets stay hidden.
 - **Metadata edits after approval** do not reset the decision. Originals are immutable, so the approved image cannot change.
-- **History:** table `asset_reviews(id, organization_id, catalog_id, asset_id, decision, comment, subject, created_at)`. Each decision also writes an audit event (`asset.review.<decision>`), so the signed audit digests cover reviews.
+- **History:** table `asset_reviews(id, organization_id, catalog_id, asset_id, decision, comment, subject, created_at)`. Each decision also writes an audit event (`asset.review_<decision>`), so the signed audit digests cover reviews.
 
 ### Ratings
 - **Table** `asset_ratings(organization_id, catalog_id, asset_id, subject, stars smallint CHECK 1–5, updated_at)`, primary key `(asset_id, subject)`, foreign key to the asset with cascade delete. Writes are upserts.
-- **Aggregates** `rating_count int NOT NULL DEFAULT 0` and `rating_sum int NOT NULL DEFAULT 0` on `assets`, maintained in the same transaction as the rating write with a single relative `UPDATE` (no read-modify-write race). The average is `rating_sum / rating_count`, computed on read.
+- **Aggregates** `rating_count int NOT NULL DEFAULT 0` and `rating_sum int NOT NULL DEFAULT 0` on `assets`, plus a stored generated `rating_average numeric(4,3)` (0 when unrated) for indexed sorting and filtering. A rating write locks the asset row, upserts or deletes the rating, and recomputes both aggregates from `asset_ratings` in the same transaction, so concurrent writes cannot make them drift. The API reports the average as null when the count is 0.
 - **Who may rate:** any user who can see the asset, viewers included. Because visibility includes review status, unapproved assets cannot collect ratings from viewers.
 - **No revision bump:** a rating does not change `Asset.Revision`, so ratings never cause 412s on metadata edits.
-- **Audit:** `asset.rating.set` and `asset.rating.delete`, with the star value in the detail.
+- **Audit:** `asset.rating_set` and `asset.rating_delete`, with the star value in the detail.
 - **Revoked access:** ratings by users who later lose catalog access remain counted (open question below).
 - This is distinct from a rating field in catalog metadata, which stays available for a single editorial value.
 

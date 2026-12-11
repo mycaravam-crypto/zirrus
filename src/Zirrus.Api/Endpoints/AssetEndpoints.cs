@@ -21,27 +21,33 @@ internal static class AssetEndpoints
         var assets = api.MapGroup("/catalogs/{catalogId:guid}/assets").WithTags("Assets");
 
         // Lists the catalog's assets the caller may see, newest first, with cursor pagination.
-        assets.MapGet("/", async (Guid catalogId, string? cursor, int? limit, string? q, Guid? categoryId, string? metadata, AssetUseCases useCases, CancellationToken cancellationToken) =>
+        assets.MapGet("/", async (Guid catalogId, string? cursor, int? limit, string? q, Guid? categoryId, string? metadata, int? minRating, string? sort,
+                AssetUseCases useCases, CancellationToken cancellationToken) =>
             {
-                var result = await useCases.ListAsync(catalogId, cursor, limit, cancellationToken, new AssetSearchFilter(q, categoryId, metadata));
+                if (!TryParseSort(sort, out var order))
+                {
+                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "sort must be 'newest' or 'rating'.");
+                }
+
+                var result = await useCases.ListAsync(catalogId, cursor, limit, cancellationToken, new AssetSearchFilter(q, categoryId, metadata, minRating), order);
                 return result.Status == OperationStatus.Ok ? Results.Ok(result.Value) : Problem(result.Status, result.Error);
             })
             .WithName("ListAssets")
-            .WithSummary("List a catalog's assets, newest first (viewers see active assets only)")
-            .WithDescription("Cursor pagination: pass nextCursor from the previous page; limit 1–200, default 50. Optional q, categoryId and metadata (JSON object containment) filters; filtered results contain active assets only.")
+            .WithSummary("List a catalog's assets, newest first or by rating (viewers see active assets only)")
+            .WithDescription("Cursor pagination: pass nextCursor from the previous page with the same sort; limit 1–200, default 50. Optional q, categoryId, metadata (JSON object containment) and minRating (1–5, average stars) filters; filtered results contain active assets only. sort is newest (default) or rating (highest average first, unrated last).")
             .Produces<AssetPage>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         // Counts for the same search, scoped like the list (never includes assets the caller cannot list).
-        assets.MapGet("/facets", async (Guid catalogId, string? q, Guid? categoryId, string? metadata, AssetUseCases useCases, CancellationToken cancellationToken) =>
+        assets.MapGet("/facets", async (Guid catalogId, string? q, Guid? categoryId, string? metadata, int? minRating, AssetUseCases useCases, CancellationToken cancellationToken) =>
             {
-                var result = await useCases.FacetsAsync(catalogId, new AssetSearchFilter(q, categoryId, metadata), cancellationToken);
+                var result = await useCases.FacetsAsync(catalogId, new AssetSearchFilter(q, categoryId, metadata, minRating), cancellationToken);
                 return result.Status == OperationStatus.Ok ? Results.Ok(result.Value) : Problem(result.Status, result.Error);
             })
             .WithName("GetAssetFacets")
             .WithSummary("Count matching active assets, in total and per category")
-            .WithDescription("Takes the same q, categoryId and metadata filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.")
+            .WithDescription("Takes the same q, categoryId, metadata and minRating filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.")
             .Produces<AssetFacets>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -137,6 +143,30 @@ internal static class AssetEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
             .ProducesProblem(StatusCodes.Status428PreconditionRequired);
+
+        // Sets the caller's own rating; no If-Match, because ratings do not change the asset revision.
+        assets.MapPut("/{assetId:guid}/rating", async (Guid catalogId, Guid assetId, RatingRequest body, RateAsset rate, CancellationToken cancellationToken) =>
+            {
+                var result = await rate.SetAsync(catalogId, assetId, body.Stars, cancellationToken);
+                return result.Status == OperationStatus.Ok ? Results.Ok(result.Value) : Problem(result.Status, result.Error);
+            })
+            .WithName("RateAsset")
+            .WithSummary("Set your rating of an active asset (1–5 stars)")
+            .WithDescription("Anyone who can see the asset may rate it, viewers included. One rating per user; setting it again replaces it. Does not change the asset's ETag.")
+            .Produces<RatingSummary>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        // Removes the caller's own rating; idempotent.
+        assets.MapDelete("/{assetId:guid}/rating", async (Guid catalogId, Guid assetId, RateAsset rate, CancellationToken cancellationToken) =>
+            {
+                var result = await rate.ClearAsync(catalogId, assetId, cancellationToken);
+                return result.Status == OperationStatus.Ok ? Results.Ok(result.Value) : Problem(result.Status, result.Error);
+            })
+            .WithName("ClearAssetRating")
+            .WithSummary("Remove your rating of an active asset")
+            .Produces<RatingSummary>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
         // Replaces the asset's user metadata if If-Match carries the current revision.
         assets.MapPut("/{assetId:guid}/metadata", async (Guid catalogId, Guid assetId, [FromHeader(Name = "If-Match")] string? ifMatch,
@@ -318,6 +348,26 @@ internal static class AssetEndpoints
     /// <returns>The quoted tag, e.g. <c>"3"</c>.</returns>
     public static string ETagFor(int revision) => $"\"{revision.ToString(CultureInfo.InvariantCulture)}\"";
 
+    /// <summary>Parses the list's <c>sort</c> parameter.</summary>
+    /// <param name="value">Query value; null or empty means newest first.</param>
+    /// <param name="sort">Parsed order.</param>
+    /// <returns>Whether the value was recognized.</returns>
+    private static bool TryParseSort(string? value, out AssetSort sort)
+    {
+        switch (value)
+        {
+            case null or "" or "newest":
+                sort = AssetSort.Newest;
+                return true;
+            case "rating":
+                sort = AssetSort.Rating;
+                return true;
+            default:
+                sort = AssetSort.Newest;
+                return false;
+        }
+    }
+
     /// <summary>Parses a single strong entity tag produced by <see cref="ETagFor"/>. Weak tags and <c>*</c> are not accepted.</summary>
     /// <param name="value">If-Match header value.</param>
     /// <param name="revision">Parsed revision.</param>
@@ -341,3 +391,7 @@ internal static class AssetEndpoints
         return Problem(result.Status, result.Error);
     }
 }
+
+/// <summary>Body of <c>PUT …/rating</c>.</summary>
+/// <param name="Stars">Stars, 1–5.</param>
+internal sealed record RatingRequest(int Stars);

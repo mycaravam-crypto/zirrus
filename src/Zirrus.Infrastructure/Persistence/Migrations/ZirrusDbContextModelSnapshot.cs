@@ -93,6 +93,25 @@ namespace Zirrus.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("original_key");
 
+                    b.Property<decimal>("RatingAverage")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasPrecision(4, 3)
+                        .HasColumnType("numeric(4,3)")
+                        .HasColumnName("rating_average")
+                        .HasComputedColumnSql("CASE WHEN rating_count = 0 THEN 0 ELSE round(rating_sum::numeric / rating_count, 3) END", true);
+
+                    b.Property<int>("RatingCount")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("rating_count");
+
+                    b.Property<int>("RatingSum")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("rating_sum");
+
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("integer")
@@ -143,10 +162,16 @@ namespace Zirrus.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("State", "StateChangedAt");
 
+                    b.HasIndex("CatalogId", "RatingAverage", "CreatedAt", "Id")
+                        .IsDescending(false, true, true, true)
+                        .HasDatabaseName("ix_assets_catalog_id_rating_average");
+
                     b.HasIndex("CatalogId", "State", "UpdatedAt");
 
                     b.ToTable("assets", null, t =>
                         {
+                            t.HasCheckConstraint("ck_assets_rating", "rating_count >= 0 AND rating_sum BETWEEN rating_count AND rating_count * 5");
+
                             t.HasCheckConstraint("ck_assets_sha256", "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'");
                         });
                 });

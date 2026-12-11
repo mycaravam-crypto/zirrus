@@ -51,6 +51,12 @@ public static class AuditActions
     /// <summary>A soft-deleted asset was purged after its retention period: blobs, renditions and category links removed.</summary>
     public const string Purge = "asset.purge";
 
+    /// <summary>A user set or changed their rating of an asset (ADR 0013).</summary>
+    public const string RatingSet = "asset.rating_set";
+
+    /// <summary>A user removed their rating of an asset (ADR 0013).</summary>
+    public const string RatingDelete = "asset.rating_delete";
+
     /// <summary>A catalog was created.</summary>
     public const string CatalogCreate = "catalog.create";
 

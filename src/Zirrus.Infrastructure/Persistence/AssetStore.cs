@@ -15,19 +15,49 @@ internal sealed class AssetStore(ZirrusDbContext db) : IAssetStore
         db.Assets.SingleOrDefaultAsync(a => a.CatalogId == catalogId && a.Id == assetId, cancellationToken);
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<AssetSummary>> ListAsync(Guid catalogId, bool activeOnly, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null)
+    public async Task<IReadOnlyList<AssetListRow>> ListAsync(Guid catalogId, bool activeOnly, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null, AssetSort sort = AssetSort.Newest)
     {
         var query = Scoped(catalogId, activeOnly, filter);
-        if (after is { } position)
+        IOrderedQueryable<Asset> ordered;
+        if (sort == AssetSort.Rating)
         {
-            // Keyset pagination on (created_at, id), newest first; stable while new uploads arrive.
-            query = query.Where(a => a.CreatedAt < position.CreatedAt || (a.CreatedAt == position.CreatedAt && a.Id.CompareTo(position.Id) < 0));
+            // Keyset pagination on (rating_average, created_at, id), all descending; unrated assets store 0
+            // and sort last. The order matches ix_assets_catalog_id_rating_average.
+            if (after is { RatingAverage: { } average } position)
+            {
+                query = query.Where(a => a.RatingAverage < average
+                    || (a.RatingAverage == average && (a.CreatedAt < position.CreatedAt || (a.CreatedAt == position.CreatedAt && a.Id.CompareTo(position.Id) < 0))));
+            }
+
+            ordered = query.OrderByDescending(a => a.RatingAverage).ThenByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id);
+        }
+        else
+        {
+            if (after is { } position)
+            {
+                // Keyset pagination on (created_at, id), newest first; stable while new uploads arrive.
+                query = query.Where(a => a.CreatedAt < position.CreatedAt || (a.CreatedAt == position.CreatedAt && a.Id.CompareTo(position.Id) < 0));
+            }
+
+            ordered = query.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id);
         }
 
-        var rows = await query.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Take(limit)
-            .Select(a => new { a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State, a.StatusReason, a.CreatedAt, a.UpdatedAt })
+        var rows = await ordered.Take(limit)
+            .Select(a => new { a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State, a.StatusReason, a.CreatedAt, a.UpdatedAt, a.RatingCount, a.RatingSum, a.RatingAverage })
             .ToListAsync(cancellationToken);
-        return rows.Select(a => new AssetSummary(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt)).ToList();
+        return rows.Select(a => new AssetListRow(
+            new AssetSummary(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt,
+                RatingSummary.From(a.RatingCount, a.RatingSum)),
+            new AssetListPosition(a.CreatedAt, a.Id, sort == AssetSort.Rating ? a.RatingAverage : null))).ToList();
+    }
+
+    /// <inheritdoc />
+    public async Task<int?> FindRatingAsync(Guid assetId, string subject, CancellationToken cancellationToken)
+    {
+        var stars = await db.Database.SqlQuery<short>($"""
+            SELECT stars AS "Value" FROM asset_ratings WHERE asset_id = {assetId} AND subject = {subject}
+            """).ToListAsync(cancellationToken);
+        return stars.Count == 0 ? null : stars[0];
     }
 
     /// <inheritdoc />
@@ -92,6 +122,13 @@ internal sealed class AssetStore(ZirrusDbContext db) : IAssetStore
         if (filter?.MetadataJson is { } json)
         {
             query = query.Where(a => EF.Functions.JsonContains(a.Metadata, json));
+        }
+
+        if (filter?.MinRating is { } minRating)
+        {
+            // Unrated assets store an average of 0, so they never match.
+            decimal minimum = minRating;
+            query = query.Where(a => a.RatingAverage >= minimum);
         }
 
         return query;

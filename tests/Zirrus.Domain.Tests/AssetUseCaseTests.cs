@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Zirrus.Application;
 using Zirrus.Application.Assets;
+using Zirrus.Application.Audit;
 using Zirrus.Application.Catalogs;
 using Zirrus.Application.Identity;
 using Zirrus.Application.Storage;
@@ -126,6 +127,97 @@ public sealed class AssetUseCaseTests
         Assert.False(AssetListPosition.TryDecode(new string('a', 101), out _));
         Assert.False(AssetListPosition.TryDecode("bm90OmFndWlk", out _)); // "not:aguid"
         Assert.False(AssetListPosition.TryDecode("%%%", out _));
+    }
+
+    [Fact]
+    public void Rating_cursors_round_trip_and_keep_their_sort()
+    {
+        var position = new AssetListPosition(Now, Guid.NewGuid(), 4.333m);
+        Assert.True(AssetListPosition.TryDecode(position.Encode(), out var decoded));
+        Assert.Equal(position, decoded);
+        Assert.Equal(AssetSort.Rating, decoded.Sort);
+        Assert.Equal(AssetSort.Newest, new AssetListPosition(Now, Guid.NewGuid()).Sort);
+        Assert.False(AssetListPosition.TryDecode(new AssetListPosition(Now, Guid.NewGuid(), 6m).Encode(), out _));
+    }
+
+    [Fact]
+    public async Task A_cursor_from_another_sort_order_is_invalid()
+    {
+        var newest = new AssetListPosition(Now, Guid.NewGuid()).Encode();
+        var rating = new AssetListPosition(Now, Guid.NewGuid(), 3m).Encode();
+        Assert.Equal(OperationStatus.Invalid, (await For("victor").ListAsync(_press.Id, newest, null, Ct, sort: AssetSort.Rating)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await For("victor").ListAsync(_press.Id, rating, null, Ct)).Status);
+        Assert.Equal(OperationStatus.Ok, (await For("victor").ListAsync(_press.Id, rating, null, Ct, sort: AssetSort.Rating)).Status);
+        Assert.Equal(AssetSort.Rating, _assets.LastSort);
+    }
+
+    [Theory]
+    [InlineData(0, OperationStatus.Invalid)]
+    [InlineData(1, OperationStatus.Ok)]
+    [InlineData(5, OperationStatus.Ok)]
+    [InlineData(6, OperationStatus.Invalid)]
+    public async Task Min_rating_filters_accept_one_to_five_stars(int minRating, OperationStatus expected)
+    {
+        var filter = new AssetSearchFilter(null, null, null, minRating);
+        Assert.True(filter.HasCriteria);
+        Assert.Equal(expected, (await For("victor").ListAsync(_press.Id, null, null, Ct, filter)).Status);
+        Assert.Equal(expected, (await For("victor").FacetsAsync(_press.Id, filter, Ct)).Status);
+    }
+
+    [Theory]
+    [InlineData(0, 0, null)]
+    [InlineData(1, 4, 4.0)]
+    [InlineData(3, 13, 4.333)]
+    [InlineData(3, 14, 4.667)]
+    [InlineData(8, 13, 1.625)]
+    public void Averages_are_rounded_to_three_decimals_and_null_when_unrated(int count, int sum, double? expected) =>
+        Assert.Equal(expected is null ? null : (decimal)expected, AssetRating.Average(count, sum));
+
+    [Fact]
+    public async Task Details_include_the_callers_own_rating()
+    {
+        _assets.Ratings[(_active.Id, "victor")] = 4;
+        Assert.Equal(4, (await For("victor").GetAsync(_press.Id, _active.Id, Ct)).Value!.Rating.Mine);
+        Assert.Null((await For("erin").GetAsync(_press.Id, _active.Id, Ct)).Value!.Rating.Mine);
+    }
+
+    [Theory]
+    [InlineData("victor", 4, OperationStatus.Ok)]
+    [InlineData("erin", 1, OperationStatus.Ok)]
+    [InlineData("victor", 0, OperationStatus.Invalid)]
+    [InlineData("victor", 6, OperationStatus.Invalid)]
+    [InlineData("oscar", 4, OperationStatus.NotFound)]
+    [InlineData(null, 4, OperationStatus.NotFound)]
+    public async Task Readers_rate_with_one_to_five_stars(string? who, int stars, OperationStatus expected)
+    {
+        var store = new RatingStore();
+        var result = await Rating(who, store).SetAsync(_press.Id, _active.Id, stars, Ct);
+        Assert.Equal(expected, result.Status);
+        if (expected == OperationStatus.Ok)
+        {
+            Assert.Equal((_active.Id, who!, (int?)stars), store.Writes.Single());
+            Assert.Equal(new AuditEntry(AuditActions.RatingSet, who!, Organization.Id, _press.Id, _active.Id, $"stars={stars}"), _audit.Entries.Single());
+        }
+        else
+        {
+            Assert.Empty(store.Writes);
+        }
+    }
+
+    [Fact]
+    public async Task Clearing_a_rating_writes_null_and_stages_a_delete_event()
+    {
+        var store = new RatingStore();
+        Assert.Equal(OperationStatus.Ok, (await Rating("victor", store).ClearAsync(_press.Id, _active.Id, Ct)).Status);
+        Assert.Equal((_active.Id, "victor", (int?)null), store.Writes.Single());
+        Assert.Equal(AuditActions.RatingDelete, _audit.Entries.Single().Action);
+    }
+
+    [Fact]
+    public async Task Rating_an_asset_that_is_not_active_is_not_found()
+    {
+        var store = new RatingStore { Missing = true };
+        Assert.Equal(OperationStatus.NotFound, (await Rating("erin", store).SetAsync(_press.Id, _pending.Id, 3, Ct)).Status);
     }
 
     [Fact]
@@ -268,6 +360,27 @@ public sealed class AssetUseCaseTests
         return new AssetUseCases(_assets, new CatalogAccess(_roles, new StaticUser(user), Organization), new FixedTime(Now), new Blobs(), _audit);
     }
 
+    private RateAsset Rating(string? who, RatingStore store) =>
+        new(store, new CatalogAccess(_roles, new StaticUser(who is null ? null : new CurrentUser(who, who, IsOrganizationAdmin: false)), Organization), new FixedTime(Now), _audit);
+
+    private sealed class RatingStore : IAssetRatingStore
+    {
+        public List<(Guid Asset, string Subject, int? Stars)> Writes { get; } = [];
+
+        public bool Missing { get; init; }
+
+        public Task<RatingWrite?> WriteAsync(Guid catalogId, Guid assetId, string subject, int? stars, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            if (Missing)
+            {
+                return Task.FromResult<RatingWrite?>(null);
+            }
+
+            Writes.Add((assetId, subject, stars));
+            return Task.FromResult<RatingWrite?>(new RatingWrite(RatingSummary.From(stars is null ? 0 : 1, stars ?? 0, stars), Changed: true));
+        }
+    }
+
     private sealed class Roles : ICatalogReader
     {
         public HashSet<Guid> Catalogs { get; } = [];
@@ -303,13 +416,25 @@ public sealed class AssetUseCaseTests
         public Task<Rendition?> FindRenditionAsync(Guid assetId, string kind, CancellationToken cancellationToken) =>
             Task.FromResult<Rendition?>(null);
 
-        public Task<IReadOnlyList<AssetSummary>> ListAsync(Guid catalogId, bool activeOnly, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null) =>
-            Task.FromResult<IReadOnlyList<AssetSummary>>(Items
+        public AssetSort? LastSort { get; private set; }
+
+        public Dictionary<(Guid Asset, string Subject), int> Ratings { get; } = [];
+
+        public Task<IReadOnlyList<AssetListRow>> ListAsync(Guid catalogId, bool activeOnly, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null, AssetSort sort = AssetSort.Newest)
+        {
+            LastSort = sort;
+            return Task.FromResult<IReadOnlyList<AssetListRow>>(Items
                 .Where(a => a.CatalogId == catalogId && (!activeOnly || a.State == AssetState.Active))
                 .Where(a => after is not { } p || a.CreatedAt < p.CreatedAt || (a.CreatedAt == p.CreatedAt && a.Id.CompareTo(p.Id) < 0))
                 .OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Take(limit)
-                .Select(a => new AssetSummary(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt))
+                .Select(a => new AssetListRow(
+                    new AssetSummary(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt, RatingSummary.From(0, 0)),
+                    new AssetListPosition(a.CreatedAt, a.Id, sort == AssetSort.Rating ? 0m : null)))
                 .ToList());
+        }
+
+        public Task<int?> FindRatingAsync(Guid assetId, string subject, CancellationToken cancellationToken) =>
+            Task.FromResult(Ratings.TryGetValue((assetId, subject), out var stars) ? stars : (int?)null);
 
         public Task<AssetFacets> FacetsAsync(Guid catalogId, AssetSearchFilter filter, CancellationToken cancellationToken) =>
             Task.FromResult(new AssetFacets(Items.Count(a => a.CatalogId == catalogId && a.State == AssetState.Active), []));

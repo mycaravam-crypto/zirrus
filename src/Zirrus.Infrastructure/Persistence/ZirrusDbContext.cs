@@ -115,7 +115,11 @@ public sealed class ZirrusDbContext(DbContextOptions<ZirrusDbContext> options) :
     {
         modelBuilder.Entity<Asset>(e =>
         {
-            e.ToTable("assets", t => t.HasCheckConstraint("ck_assets_sha256", "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'"));
+            e.ToTable("assets", t =>
+            {
+                t.HasCheckConstraint("ck_assets_sha256", "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'");
+                t.HasCheckConstraint("ck_assets_rating", "rating_count >= 0 AND rating_sum BETWEEN rating_count AND rating_count * 5");
+            });
             e.HasKey(a => a.Id);
             e.Property(a => a.OriginalKey).HasMaxLength(BlobKey.MaxLength);
             e.Property(a => a.FileName).HasMaxLength(Asset.MaxFileNameLength);
@@ -126,6 +130,13 @@ public sealed class ZirrusDbContext(DbContextOptions<ZirrusDbContext> options) :
             e.Property(a => a.CreatedBy).HasMaxLength(CatalogMembership.MaxSubjectLength);
             e.Property(a => a.Metadata).HasColumnType("jsonb");
             e.Property(a => a.EmbeddedMetadata).HasColumnType("jsonb");
+
+            // Rating aggregates (ADR 0013): written only by the rating store's SQL, never by tracked entities.
+            // Columns, constraint and index are created by the AssetRatings migration.
+            e.Property(a => a.RatingCount).HasDefaultValue(0).ValueGeneratedOnAddOrUpdate();
+            e.Property(a => a.RatingSum).HasDefaultValue(0).ValueGeneratedOnAddOrUpdate();
+            e.Property(a => a.RatingAverage).HasPrecision(4, 3).HasComputedColumnSql(
+                "CASE WHEN rating_count = 0 THEN 0 ELSE round(rating_sum::numeric / rating_count, 3) END", stored: true);
 
             // Optimistic concurrency (ADR 0005): UPDATE ... WHERE revision = <loaded>; the API maps a miss to 412.
             e.Property(a => a.Revision).IsConcurrencyToken();
@@ -142,6 +153,8 @@ public sealed class ZirrusDbContext(DbContextOptions<ZirrusDbContext> options) :
             e.HasIndex(a => new { a.CatalogId, a.State, a.UpdatedAt });
             e.HasIndex(a => new { a.CatalogId, a.Sha256 });
             e.HasIndex(a => new { a.State, a.StateChangedAt });
+            e.HasIndex(a => new { a.CatalogId, a.RatingAverage, a.CreatedAt, a.Id }).IsDescending(false, true, true, true)
+                .HasDatabaseName("ix_assets_catalog_id_rating_average");
             e.HasIndex(a => a.Metadata).HasMethod("gin").HasOperators("jsonb_path_ops");
         });
 
