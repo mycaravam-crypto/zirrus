@@ -19,9 +19,10 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 const me = (name = "Erin") => () => json(200, { subject: "u1", name, isOrganizationAdmin: false });
-const catalogs = (access: string) => () => json(200, [{ id: catalogId, name: "Press photos", createdAt: "2026-11-26T12:00:00Z", access }]);
+const catalogs = (access: string, requiresApproval = false) => () =>
+  json(200, [{ id: catalogId, name: "Press photos", createdAt: "2026-11-26T12:00:00Z", access, requiresApproval }]);
 const csrf = () => json(200, { token: "t0k3n", formFieldName: "__RequestVerificationToken" });
-const summary = { id: assetId, fileName: "harbour.jpg", mediaType: "image/jpeg", sizeBytes: 2048, state: "active", statusReason: null, createdAt: "2026-11-26T12:00:00Z", updatedAt: "2026-11-26T12:00:00Z", rating: { count: 0, average: null, mine: null } };
+const summary = { id: assetId, fileName: "harbour.jpg", mediaType: "image/jpeg", sizeBytes: 2048, state: "active", statusReason: null, createdAt: "2026-11-26T12:00:00Z", updatedAt: "2026-11-26T12:00:00Z", rating: { count: 0, average: null, mine: null }, reviewStatus: "not-required" };
 const details = (overrides: Record<string, unknown> = {}) => ({
   ...summary,
   catalogId,
@@ -39,6 +40,7 @@ const defaults: Record<string, Route> = {
   [`GET /api/v1/catalogs/${catalogId}/categories`]: () => json(200, []),
   [`GET /api/v1/catalogs/${catalogId}/assets/facets`]: () => json(200, { total: 0, categories: [] }),
   [`GET /api/v1/catalogs/${catalogId}/assets/${assetId}/categories`]: () => json(200, []),
+  [`GET /api/v1/catalogs/${catalogId}/assets/${assetId}/reviews`]: () => json(200, []),
 };
 
 /** Renders the app with fetch routed by "METHOD /path"; returns the recorded requests. */
@@ -451,6 +453,187 @@ test("the minimum-rating filter and rating sort go to the list and facets querie
   expect(params(assetsPath).at(-1)?.get("sort")).toBe("rating");
 });
 
+const pendingSummary = { ...summary, reviewStatus: "pending" };
+const pending = (overrides: Record<string, unknown> = {}) => details({ reviewStatus: "pending", ...overrides });
+const reviewPosts = (requests: Request[]) => requests.filter((r) => r.method === "POST" && r.url.endsWith("/review"));
+
+/** Opens harbour.jpg in a catalog with the given access; returns the recorded requests. */
+async function openPending(access: string, overrides: Record<string, Route> = {}) {
+  const requests = renderWith({
+    "GET /api/v1/me": me(),
+    "GET /api/v1/catalogs": catalogs(access, true),
+    "GET /api/v1/antiforgery": csrf,
+    [`GET ${assetsPath}`]: () => json(200, { items: [pendingSummary], nextCursor: null }),
+    [`GET ${assetUrl}`]: () => json(200, pending()),
+    ...overrides,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Press photos/ }));
+  const tile = await screen.findByRole("button", { name: /^Open\s+harbour\.jpg/ });
+  fireEvent.click(tile);
+  const pane = await screen.findByRole("complementary", { name: "harbour.jpg" });
+  return { requests, tile, pane };
+}
+
+test("pending assets carry a review badge; editors see the status and history but no decisions", async () => {
+  const { tile, pane } = await openPending("editor", {
+    [`GET ${assetUrl}/reviews`]: () =>
+      json(200, [{ decision: "reopen", from: "rejected", to: "pending", subject: "alice", comment: null, createdAt: "2026-12-10T09:00:00Z" },
+        { decision: "reject", from: "pending", to: "rejected", subject: "alice", comment: "Wrong crop", createdAt: "2026-12-09T09:00:00Z" }]),
+  });
+  expect(tile).toHaveAccessibleName(/Waiting for approval/);
+  const review = within(pane).getByRole("region", { name: "Approval" });
+  expect(within(review).getAllByText(/Waiting for approval/).length).toBeGreaterThan(0);
+  const history = await within(review).findByRole("list");
+  expect(within(history).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(history).getByText("Wrong crop")).toBeInTheDocument();
+  expect(within(history).getByText("Reopened")).toBeInTheDocument();
+  expect(within(pane).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  expect(within(pane).queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+});
+
+test("viewers get no review section and no review filter", async () => {
+  renderWith({
+    "GET /api/v1/me": me("Victor"),
+    "GET /api/v1/catalogs": catalogs("viewer", true),
+    "GET /api/v1/antiforgery": csrf,
+    [`GET ${assetsPath}`]: () => json(200, { items: [summary], nextCursor: null }),
+    [`GET ${assetUrl}`]: () => json(200, details({ reviewStatus: "approved" })),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Press photos/ }));
+  const tile = await screen.findByRole("button", { name: /^Open\s+harbour\.jpg/ });
+  expect(tile).not.toHaveAccessibleName(/approval/i);
+  fireEvent.click(tile);
+  const pane = await screen.findByRole("complementary", { name: "harbour.jpg" });
+  await within(pane).findByText("Download original");
+  expect(within(pane).queryByRole("region", { name: "Approval" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Approval" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: /Require approval/ })).not.toBeInTheDocument();
+});
+
+test("approvers approve with If-Match and the grid refreshes", async () => {
+  let listed = 0;
+  const { requests, pane } = await openPending("approver", {
+    [`GET ${assetsPath}`]: () => {
+      listed++;
+      return json(200, { items: [listed === 1 ? pendingSummary : { ...summary, reviewStatus: "approved" }], nextCursor: null });
+    },
+    [`POST ${assetUrl}/review`]: () => json(200, details({ reviewStatus: "approved", revision: 5 })),
+  });
+  expect(within(pane).queryByRole("button", { name: "Revoke approval" })).not.toBeInTheDocument();
+  fireEvent.click(await within(pane).findByRole("button", { name: "Approve" }));
+  expect(await within(pane).findByText("Asset approved; viewers can now see it.")).toBeInTheDocument();
+  const [post] = reviewPosts(requests);
+  expect(post?.headers.get("If-Match")).toBe('"4"');
+  expect(post?.headers.get("X-CSRF-TOKEN")).toBe("t0k3n");
+  expect(await post?.clone().json()).toEqual({ decision: "approve" });
+  // Approved: the only decision left is revoke, and the tile badge disappears after the refresh.
+  expect(await within(pane).findByRole("button", { name: "Revoke approval" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Open\s+harbour\.jpg/ })).not.toHaveAccessibleName(/Waiting for approval/));
+});
+
+test("rejecting needs a reason entered in a dialog", async () => {
+  const { requests, pane } = await openPending("admin", {
+    [`POST ${assetUrl}/review`]: () => json(200, details({ reviewStatus: "rejected", revision: 5 })),
+  });
+  fireEvent.click(await within(pane).findByRole("button", { name: "Reject" }));
+  const dialog = await screen.findByRole("dialog", { name: "Reject harbour.jpg" });
+  const reason = within(dialog).getByRole("textbox", { name: /Reason/ });
+  await waitFor(() => expect(reason).toHaveFocus());
+  fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
+  expect(await within(dialog).findByText("Enter a reason.")).toBeInTheDocument();
+  expect(reviewPosts(requests)).toHaveLength(0);
+
+  fireEvent.change(reason, { target: { value: "  Wrong crop  " } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
+  expect(await within(pane).findByText("Asset rejected.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  const [post] = reviewPosts(requests);
+  expect(await post?.clone().json()).toEqual({ decision: "reject", comment: "Wrong crop" });
+  expect(post?.headers.get("If-Match")).toBe('"4"');
+  expect(await within(pane).findByRole("button", { name: "Reopen for review" })).toBeInTheDocument();
+});
+
+test("the four-eyes refusal shows the API's reason", async () => {
+  const { pane } = await openPending("approver", {
+    [`POST ${assetUrl}/review`]: () => json(403, { title: "You cannot approve an asset you uploaded.", status: 403 }),
+  });
+  fireEvent.click(await within(pane).findByRole("button", { name: "Approve" }));
+  expect(await within(pane).findByText("The decision was not saved: You cannot approve an asset you uploaded.")).toBeInTheDocument();
+  expect(within(pane).getByRole("button", { name: "Approve" })).toBeEnabled();
+});
+
+test("a stale ETag reloads the asset and explains the conflict", async () => {
+  let fetched = 0;
+  const { pane } = await openPending("approver", {
+    [`GET ${assetUrl}`]: () => (++fetched === 1 ? json(200, pending()) : json(200, details({ reviewStatus: "approved", revision: 6 }))),
+    [`POST ${assetUrl}/review`]: () => json(412, { title: "stale" }),
+  });
+  fireEvent.click(await within(pane).findByRole("button", { name: "Approve" }));
+  expect(await within(pane).findByText(/Someone else changed this asset since you opened it\. The latest version is shown now/)).toBeInTheDocument();
+  expect(await within(pane).findByRole("button", { name: "Revoke approval" })).toBeInTheDocument();
+  expect(fetched).toBe(2);
+});
+
+test("administrators turn approval off after confirming and see how many assets were published", async () => {
+  let requiresApproval = true;
+  const requests = renderWith({
+    "GET /api/v1/me": me(),
+    "GET /api/v1/catalogs": () => catalogs("admin", requiresApproval)(),
+    "GET /api/v1/antiforgery": csrf,
+    [`GET ${assetsPath}`]: () => json(200, { items: [], nextCursor: null }),
+    [`PATCH /api/v1/catalogs/${catalogId}`]: async (request) => {
+      requiresApproval = ((await request.clone().json()) as { requiresApproval: boolean }).requiresApproval;
+      return json(200, { requiresApproval, publishedAssets: requiresApproval ? 0 : 3 });
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Press photos/ }));
+  const toggle = await screen.findByRole("switch", { name: /Require approval/ });
+  expect(toggle).toBeChecked();
+
+  fireEvent.click(toggle);
+  const dialog = await screen.findByRole("dialog", { name: "Turn off approval?" });
+  expect(requests.some((r) => r.method === "PATCH")).toBe(false); // nothing changes before confirming
+  fireEvent.click(within(dialog).getByRole("button", { name: "Turn off and publish" }));
+  expect(await screen.findByText("Approval turned off; 3 waiting asset(s) were published.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("switch", { name: /Require approval/ })).not.toBeChecked());
+  const patch = requests.find((r) => r.method === "PATCH");
+  expect(await patch?.clone().json()).toEqual({ requiresApproval: false });
+  expect(patch?.headers.get("X-CSRF-TOKEN")).toBe("t0k3n");
+
+  fireEvent.click(screen.getByRole("switch", { name: /Require approval/ }));
+  expect(await screen.findByText("Approval is now required for new uploads.")).toBeInTheDocument();
+  expect(screen.getByRole("switch", { name: /Require approval/ })).toBeChecked();
+});
+
+test("approvers and editors do not get the approval setting", async () => {
+  renderWith({
+    "GET /api/v1/me": me(),
+    "GET /api/v1/catalogs": catalogs("approver", true),
+    "GET /api/v1/antiforgery": csrf,
+    [`GET ${assetsPath}`]: () => json(200, { items: [], nextCursor: null }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Press photos/ }));
+  expect(await screen.findByText("No assets yet.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Press photos/ })).toHaveTextContent("approver");
+  expect(screen.queryByRole("switch", { name: /Require approval/ })).not.toBeInTheDocument();
+});
+
+test("editors filter by review status in the list and facets", async () => {
+  const requests = renderWith({
+    "GET /api/v1/me": me(),
+    "GET /api/v1/catalogs": catalogs("editor", true),
+    "GET /api/v1/antiforgery": csrf,
+    [`GET ${assetsPath}`]: () => json(200, { items: [pendingSummary], nextCursor: null }),
+  });
+  const params = (path: string) => requests.filter((r) => new URL(r.url).pathname === path).map((r) => new URL(r.url).searchParams);
+  fireEvent.click(await screen.findByRole("button", { name: /Press photos/ }));
+  await screen.findByRole("button", { name: /^Open\s+harbour\.jpg/ });
+  expect(params(assetsPath)[0]?.has("reviewStatus")).toBe(false);
+  fireEvent.change(screen.getByRole("combobox", { name: "Approval" }), { target: { value: "pending" } });
+  await waitFor(() => expect(params(assetsPath).some((p) => p.get("reviewStatus") === "pending")).toBe(true));
+  await waitFor(() => expect(params(`${assetsPath}/facets`).some((p) => p.get("reviewStatus") === "pending")).toBe(true));
+});
+
 test("German browsers get German strings with placeholders filled", () => {
   expect(detectLanguage(["de-CH", "en"])).toBe("de");
   expect(detectLanguage(["fr-FR"])).toBe("en");
@@ -459,4 +642,6 @@ test("German browsers get German strings with placeholders filled", () => {
   expect(t("upload.progress", { name: "a.jpg", percent: 40 })).toBe("a.jpg wird hochgeladen: 40 %");
   expect(t("rating.star", { stars: 4 })).toBe("Mit 4 von 5 Sternen bewerten");
   expect(formatDecimal(4.333)).toBe("4,3");
+  expect(t("review.status.pending")).toBe("Wartet auf Freigabe");
+  expect(t("approval.off", { count: 2 })).toBe("Freigabe abgeschaltet; 2 wartende(s) Asset(s) wurde(n) veröffentlicht.");
 });

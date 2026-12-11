@@ -3,14 +3,15 @@ import { IconAlertCircle, IconFolder, IconFolderOpen, IconLayoutGrid } from "@ta
 import { useQuery } from "@tanstack/react-query";
 import type { CatalogSummary, ZirrusClient } from "@zirrus/api-client";
 import { useState } from "react";
-import { ApiError, type AssetSort } from "../api";
+import { ApiError, canReview, type AssetSort } from "../api";
 import { t, type MessageKey } from "../i18n";
 import { AssetDetail } from "./AssetDetail";
+import { ApprovalSetting } from "./ApprovalSetting";
 import { AssetGrid } from "./AssetGrid";
 import { CategoryNav } from "./CategoryNav";
 import { UploadPanel } from "./UploadPanel";
 
-const accessColor: Record<string, string> = { admin: "grape.9", editor: "brand", viewer: "gray.7" };
+const accessColor: Record<string, string> = { admin: "grape.9", approver: "indigo.9", editor: "brand", viewer: "gray.7" };
 
 /**
  * Catalog navigation, asset grid, upload and detail pane (W6 explorer).
@@ -24,6 +25,7 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [minRating, setMinRating] = useState<number | null>(null);
   const [sort, setSort] = useState<AssetSort>("newest");
+  const [reviewStatus, setReviewStatus] = useState<string | null>(null);
   const catalogs = useQuery({
     queryKey: ["catalogs"],
     queryFn: async () => {
@@ -85,6 +87,7 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
                         setCategoryId(null);
                         setMinRating(null);
                         setSort("newest");
+                        setReviewStatus(null);
                         onNavigate();
                       }}
                     />
@@ -100,6 +103,7 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
               catalogId={catalog.id}
               search={search}
               minRating={minRating}
+              reviewStatus={reviewStatus}
               selected={categoryId}
               onSelect={(id) => {
                 setCategoryId(id);
@@ -136,6 +140,7 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
                       {canEdit ? t("assets.subtitleEditor") : t("assets.subtitleViewer")}
                     </Text>
                   </div>
+                  {catalog.access === "admin" && <ApprovalSetting client={client} catalog={catalog} />}
                 </Group>
                 {canEdit && <UploadPanel client={client} catalogId={catalog.id} />}
                 <AssetGrid
@@ -148,6 +153,8 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
                   onMinRating={setMinRating}
                   sort={sort}
                   onSort={setSort}
+                  reviewStatus={canEdit ? reviewStatus : null}
+                  onReviewStatus={canEdit ? setReviewStatus : undefined}
                   categoryId={categoryId}
                   onClearCategory={() => setCategoryId(null)}
                   selected={assetId}
@@ -158,7 +165,14 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
           </section>
 
           {catalog !== null && assetId !== null && (
-            <AssetDetail client={client} catalogId={catalog.id} assetId={assetId} canEdit={canEdit} onClose={() => setAssetId(null)} />
+            <AssetDetail
+              client={client}
+              catalogId={catalog.id}
+              assetId={assetId}
+              canEdit={canEdit}
+              canDecide={canReview(catalog.access)}
+              onClose={() => setAssetId(null)}
+            />
           )}
         </div>
       </AppShell.Main>

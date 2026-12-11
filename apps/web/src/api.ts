@@ -123,3 +123,25 @@ export async function rateAsset(client: ZirrusClient, catalogId: string, assetId
   if (data === undefined) throw new ApiError(response.status, problemTitle(error, `HTTP ${response.status}`));
   return toSummary(data);
 }
+
+/** Review statuses (ADR 0013) under which viewers see an asset. */
+export const publishedReviewStatuses = new Set(["not-required", "approved"]);
+
+/** Review decisions an approver can send. */
+export type ReviewDecision = "approve" | "reject" | "revoke" | "reopen";
+
+/**
+ * Decisions allowed from a review status (approve and reject from pending, revoke from a published
+ * status, reopen from rejected). changes-requested has none until phase 3.
+ * @param status Review status from the API.
+ * @returns The decisions, in display order.
+ */
+export function decisionsFor(status: string): ReviewDecision[] {
+  if (status === "pending") return ["approve", "reject"];
+  if (status === "approved" || status === "not-required") return ["revoke"];
+  if (status === "rejected") return ["reopen"];
+  return [];
+}
+
+/** Whether a catalog role may approve or reject assets. */
+export const canReview = (access: string) => access === "admin" || access === "approver";

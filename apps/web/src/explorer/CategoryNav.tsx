@@ -14,6 +14,7 @@ import { categoriesKey, facetsKey } from "./keys";
  * @param catalogId Catalog whose categories are shown.
  * @param search Current search term ("" for none); the counts follow it.
  * @param minRating Minimum average rating filter, or null; the counts follow it.
+ * @param reviewStatus Review status filter (editors and up), or null; the counts follow it.
  * @param selected Category used as a filter, or null for all assets.
  * @param onSelect Called with a category ID, or null for all assets.
  * @param canAdminister Whether the user may create categories (organization administrators).
@@ -23,6 +24,7 @@ export function CategoryNav({
   catalogId,
   search,
   minRating,
+  reviewStatus,
   selected,
   onSelect,
   canAdminister,
@@ -31,15 +33,16 @@ export function CategoryNav({
   catalogId: string;
   search: string;
   minRating: number | null;
+  reviewStatus: string | null;
   selected: string | null;
   onSelect: (categoryId: string | null) => void;
   canAdminister: boolean;
 }) {
   const categories = useCategories(client, catalogId);
   const facets = useQuery({
-    queryKey: facetsKey(catalogId, search, minRating),
+    queryKey: facetsKey(catalogId, search, minRating, reviewStatus),
     queryFn: async () => {
-      const query = { q: search || undefined, minRating: ratingQuery(minRating).minRating };
+      const query = { q: search || undefined, minRating: ratingQuery(minRating).minRating, reviewStatus: reviewStatus ?? undefined };
       const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets/facets", {
         params: { path: { catalogId }, query },
       });
