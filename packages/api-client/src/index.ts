@@ -16,6 +16,7 @@ export type ApiRatingSummary = components["schemas"]["RatingSummary"];
 export type CategoryDetails = components["schemas"]["CategoryDetails"];
 export type ReviewEntry = components["schemas"]["ReviewEntry"];
 export type CatalogApprovalSettings = components["schemas"]["CatalogApprovalSettings"];
+export type CatalogMember = components["schemas"]["CatalogMember"];
 export type SchemaDetails = components["schemas"]["SchemaDetails"];
 export type MetadataFieldDefinition = components["schemas"]["MetadataFieldDefinition"];
 

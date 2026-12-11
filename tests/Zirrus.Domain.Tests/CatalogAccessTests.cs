@@ -97,6 +97,7 @@ public sealed class CatalogAccessTests
 
         var changed = await administration.SetMemberAsync(_archive.Id, Outsider.Subject, CatalogRole.Editor, CancellationToken.None);
         Assert.Equal("editor", changed.Value!.Role);
+        Assert.Contains((Outsider.Subject, "editor"), (await administration.ListMembersAsync(_archive.Id, CancellationToken.None)).Value!.Select(m => (m.Subject, m.Role)));
 
         Assert.Equal(OperationStatus.Ok, (await administration.RemoveMemberAsync(_archive.Id, Outsider.Subject, CancellationToken.None)).Status);
         Assert.Empty(await List(Outsider));
@@ -111,6 +112,8 @@ public sealed class CatalogAccessTests
         Assert.Equal(OperationStatus.NotFound, (await Admin_(Admin).SetMemberAsync(Guid.NewGuid(), "x", CatalogRole.Viewer, CancellationToken.None)).Status);
         Assert.Equal(OperationStatus.Invalid, (await Admin_(Admin).SetMemberAsync(_press.Id, " padded ", CatalogRole.Viewer, CancellationToken.None)).Status);
         Assert.Equal(OperationStatus.Invalid, (await Admin_(Admin).SetMemberAsync(_press.Id, Editor.Subject, (CatalogRole)42, CancellationToken.None)).Status);
+        Assert.Equal(OperationStatus.Forbidden, (await Admin_(Editor).ListMembersAsync(_press.Id, CancellationToken.None)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Admin_(Admin).ListMembersAsync(Guid.NewGuid(), CancellationToken.None)).Status);
     }
 
     [Fact]
@@ -367,6 +370,9 @@ public sealed class CatalogAccessTests
 
         public Task<CatalogMembership?> FindMembershipAsync(Catalog catalog, string subject, CancellationToken cancellationToken) =>
             Task.FromResult(_memberships.FirstOrDefault(m => m.CatalogId == catalog.Id && m.Subject == subject));
+
+        public Task<IReadOnlyList<CatalogMembership>> ListMembershipsAsync(Catalog catalog, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<CatalogMembership>>(_memberships.Where(m => m.CatalogId == catalog.Id).OrderBy(m => m.Subject, StringComparer.Ordinal).ToList());
 
         public void Add(Catalog catalog) => _catalogs.Add(catalog);
 

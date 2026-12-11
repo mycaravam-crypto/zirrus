@@ -272,6 +272,23 @@ public sealed class ApprovalTests(PostgresFixture fixture) : IClassFixture<Postg
         using var rita = fixture.Api.ClientAs("rita");
         var listed = await rita.GetFromJsonAsync<JsonElement>(Url("/api/v1/catalogs"), Api.Ct);
         Assert.Equal("approver", listed.EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == catalog.Id).GetProperty("access").GetString());
+
+        // Administrators list members with their roles; nobody else can.
+        using (var viewer = await Api.SendAsync(alice, HttpMethod.Put, $"/api/v1/catalogs/{catalog.Id}/members/victor", new { role = "viewer" }))
+        {
+            Assert.Equal(HttpStatusCode.OK, viewer.StatusCode);
+        }
+
+        var members = await alice.GetFromJsonAsync<JsonElement>(Url($"/api/v1/catalogs/{catalog.Id}/members"), Api.Ct);
+        Assert.Equal([("rita", "approver"), ("victor", "viewer")],
+            members.EnumerateArray().Select(m => (m.GetProperty("subject").GetString(), m.GetProperty("role").GetString())));
+        using (var denied = await rita.GetAsync(Url($"/api/v1/catalogs/{catalog.Id}/members"), Api.Ct))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+
+        using var missing = await alice.GetAsync(Url($"/api/v1/catalogs/{Guid.NewGuid()}/members"), Api.Ct);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
     private async Task<Asset> SeedAsync(Catalog catalog, ReviewStatus status)

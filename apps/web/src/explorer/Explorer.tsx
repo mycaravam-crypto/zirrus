@@ -7,6 +7,7 @@ import { ApiError, canReview, type AssetSort } from "../api";
 import { t, type MessageKey } from "../i18n";
 import { AssetDetail } from "./AssetDetail";
 import { ApprovalSetting } from "./ApprovalSetting";
+import { CatalogMembers } from "./CatalogMembers";
 import { ReviewQueue } from "./ReviewQueue";
 import { AssetGrid } from "./AssetGrid";
 import { CategoryNav } from "./CategoryNav";
@@ -28,7 +29,7 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
   const [minRating, setMinRating] = useState<number | null>(null);
   const [sort, setSort] = useState<AssetSort>("newest");
   const [reviewStatus, setReviewStatus] = useState<string | null>(null);
-  const [view, setView] = useState<"assets" | "queue">("assets");
+  const [view, setView] = useState<"assets" | "queue" | "members">("assets");
   const catalogs = useQuery({
     queryKey: ["catalogs"],
     queryFn: async () => {
@@ -181,10 +182,11 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
                   {catalog.access === "admin" && <ApprovalSetting client={client} catalog={catalog} />}
                 </Group>
                 {canEdit ? (
-                  <Tabs value={view} onChange={(value) => setView(value === "queue" ? "queue" : "assets")} keepMounted={false}>
+                  <Tabs value={view} onChange={(value) => setView(value === "queue" || value === "members" ? value : "assets")} keepMounted={false}>
                     <Tabs.List aria-label={t("queue.tabs")} mb="lg">
                       <Tabs.Tab value="assets">{t("queue.tabAssets")}</Tabs.Tab>
                       <Tabs.Tab value="queue">{waiting === undefined ? t("queue.tabQueue") : t("queue.tabQueueCount", { count: waiting })}</Tabs.Tab>
+                      {catalog.access === "admin" && <Tabs.Tab value="members">{t("members.tab")}</Tabs.Tab>}
                     </Tabs.List>
                     <Tabs.Panel value="assets">
                       <Stack gap="lg">
@@ -202,6 +204,11 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
                         onOpen={setAssetId}
                       />
                     </Tabs.Panel>
+                    {catalog.access === "admin" && (
+                      <Tabs.Panel value="members">
+                        <CatalogMembers key={catalog.id} client={client} catalogId={catalog.id} />
+                      </Tabs.Panel>
+                    )}
                   </Tabs>
                 ) : (
                   grid

@@ -763,6 +763,68 @@ test("administrators switch self-approval without publishing anything", async ()
   expect(screen.getByRole("switch", { name: /Require approval/ })).toBeChecked();
 });
 
+test("administrators grant the approver role from the members tab", async () => {
+  let members = [
+    { subject: "erin", role: "editor", grantedAt: "2026-11-26T12:00:00Z" },
+    { subject: "victor", role: "viewer", grantedAt: "2026-11-26T12:00:00Z" },
+  ];
+  const membersPath = `/api/v1/catalogs/${catalogId}/members`;
+  const setRole = (subject: string): Route => async (request) => {
+    const { role } = (await request.clone().json()) as { role: string };
+    const member = { subject, role, grantedAt: "2026-12-11T12:00:00Z" };
+    members = [...members.filter((m) => m.subject !== subject), member].sort((a, b) => a.subject.localeCompare(b.subject));
+    return json(200, member);
+  };
+  const requests = renderWith({
+    "GET /api/v1/me": me(),
+    "GET /api/v1/catalogs": catalogs("admin"),
+    "GET /api/v1/antiforgery": csrf,
+    [`GET ${assetsPath}`]: () => json(200, { items: [], nextCursor: null }),
+    [`GET ${membersPath}`]: () => json(200, members),
+    [`PUT ${membersPath}/erin`]: setRole("erin"),
+    [`PUT ${membersPath}/rita`]: setRole("rita"),
+    [`DELETE ${membersPath}/victor`]: () => {
+      members = members.filter((m) => m.subject !== "victor");
+      return new Response(null, { status: 204 });
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Press photos/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Members" }));
+  expect(await screen.findByText(/also approves, rejects or requests changes/)).toBeInTheDocument();
+
+  // Promote erin to approver in place.
+  const erinRole = await screen.findByRole("combobox", { name: "Role of erin" });
+  expect(erinRole).toHaveValue("editor");
+  fireEvent.change(erinRole, { target: { value: "approver" } });
+  expect(await screen.findByText("erin is now Approver.")).toBeInTheDocument();
+  const put = requests.find((r) => r.method === "PUT" && r.url.endsWith("/members/erin"));
+  expect(await put?.clone().json()).toEqual({ role: "approver" });
+  expect(put?.headers.get("X-CSRF-TOKEN")).toBe("t0k3n");
+
+  // Add rita as an approver.
+  fireEvent.change(screen.getByRole("textbox", { name: /Add a user/ }), { target: { value: " rita " } });
+  fireEvent.change(screen.getByRole("combobox", { name: /^Role$/ }), { target: { value: "approver" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByText("rita added as Approver.")).toBeInTheDocument();
+  expect(await screen.findByRole("combobox", { name: "Role of rita" })).toHaveValue("approver");
+
+  // Remove victor.
+  fireEvent.click(screen.getByRole("button", { name: "Remove victor" }));
+  expect(await screen.findByText("victor removed.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("combobox", { name: "Role of victor" })).not.toBeInTheDocument());
+});
+
+test("the members tab is for administrators only", async () => {
+  renderWith({
+    "GET /api/v1/me": me(),
+    "GET /api/v1/catalogs": catalogs("approver"),
+    [`GET ${assetsPath}`]: () => json(200, { items: [], nextCursor: null }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Press photos/ }));
+  expect(await screen.findByRole("tab", { name: /Review queue/ })).toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Members" })).not.toBeInTheDocument();
+});
+
 test("German browsers get German strings with placeholders filled", () => {
   expect(detectLanguage(["de-CH", "en"])).toBe("de");
   expect(detectLanguage(["fr-FR"])).toBe("en");
@@ -774,4 +836,5 @@ test("German browsers get German strings with placeholders filled", () => {
   expect(t("review.status.pending")).toBe("Wartet auf Freigabe");
   expect(t("queue.tabQueueCount", { count: 3 })).toBe("Prüfliste (3)");
   expect(t("approval.off", { count: 2 })).toBe("Freigabe abgeschaltet; 2 wartende(s) Asset(s) wurde(n) veröffentlicht.");
+  expect(t("members.changed", { subject: "erin", role: t("members.role.approver") })).toBe("erin hat jetzt die Rolle Freigabe.");
 });

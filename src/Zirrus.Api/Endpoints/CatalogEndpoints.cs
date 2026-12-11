@@ -219,6 +219,15 @@ internal static class CatalogEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        // Lists a catalog's members and their roles; organization administrators only.
+        admin.MapGet("/{catalogId:guid}/members", async (Guid catalogId, CatalogAdministration administration, CancellationToken cancellationToken) =>
+                ToHttp(await administration.ListMembersAsync(catalogId, cancellationToken)))
+            .WithName("ListCatalogMembers")
+            .WithSummary("List a catalog's members and their roles (organization administrators only)")
+            .Produces<IReadOnlyList<CatalogMember>>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         // Grants or changes a user's role in a catalog; organization administrators only.
         admin.MapPut("/{catalogId:guid}/members/{subject}", async (Guid catalogId, string subject, SetCatalogMemberRequest request,
                 CatalogAdministration administration, CancellationToken cancellationToken) =>

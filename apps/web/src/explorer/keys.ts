@@ -25,3 +25,6 @@ export const schemaKey = (catalogId: string) => ["schema", catalogId] as const;
 
 /** Query key prefix of a catalog's review queue pages. */
 export const reviewQueueKey = (catalogId: string) => ["review-queue", catalogId] as const;
+
+/** Members of a catalog (administrators). */
+export const membersKey = (catalogId: string) => ["members", catalogId] as const;

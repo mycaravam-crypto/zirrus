@@ -68,6 +68,16 @@ internal sealed class CatalogStore(ZirrusDbContext db) : ICatalogStore
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<CatalogMembership>> ListMembershipsAsync(Catalog catalog, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        return await db.CatalogMemberships.AsNoTracking()
+            .Where(m => m.OrganizationId == catalog.OrganizationId && m.CatalogId == catalog.Id)
+            .OrderBy(m => m.Subject)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
     public void Add(Catalog catalog) => db.Catalogs.Add(catalog);
 
     /// <inheritdoc />

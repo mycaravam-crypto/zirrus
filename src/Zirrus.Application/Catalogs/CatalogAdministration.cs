@@ -28,6 +28,12 @@ public interface ICatalogStore
     /// <returns>The membership, or null.</returns>
     Task<CatalogMembership?> FindMembershipAsync(Catalog catalog, string subject, CancellationToken cancellationToken);
 
+    /// <summary>Lists a catalog's memberships, ordered by subject.</summary>
+    /// <param name="catalog">Catalog.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    /// <returns>The memberships.</returns>
+    Task<IReadOnlyList<CatalogMembership>> ListMembershipsAsync(Catalog catalog, CancellationToken cancellationToken);
+
     /// <summary>Stages a new catalog.</summary>
     /// <param name="catalog">Catalog.</param>
     void Add(Catalog catalog);
@@ -107,6 +113,27 @@ public sealed class CatalogAdministration(ICatalogStore store, ICurrentUserAcces
         audit.Record(new AuditEntry(AuditActions.CatalogCreate, users.User.Subject, organization.Id, catalog.Id, catalog.Id));
         await store.SaveChangesAsync(cancellationToken);
         return OperationResult.Ok<CatalogSummary>(new CatalogSummary(catalog.Id, catalog.Name, catalog.CreatedAt, "admin"));
+    }
+
+    /// <summary>Lists the members of a catalog and their roles. Organization administrators only.</summary>
+    /// <param name="catalogId">Catalog.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The members ordered by subject, or Forbidden or NotFound.</returns>
+    public async Task<OperationResult<IReadOnlyList<CatalogMember>>> ListMembersAsync(Guid catalogId, CancellationToken cancellationToken)
+    {
+        if (users.User is not { IsOrganizationAdmin: true })
+        {
+            return OperationResult.Fail<IReadOnlyList<CatalogMember>>(OperationStatus.Forbidden, "Only organization administrators can manage roles.");
+        }
+
+        var catalog = await store.FindAsync(organization.Id, catalogId, cancellationToken);
+        if (catalog is null)
+        {
+            return OperationResult.Fail<IReadOnlyList<CatalogMember>>(OperationStatus.NotFound, "Catalog not found.");
+        }
+
+        var memberships = await store.ListMembershipsAsync(catalog, cancellationToken);
+        return OperationResult.Ok<IReadOnlyList<CatalogMember>>(memberships.Select(ToMember).ToList());
     }
 
     /// <summary>Grants or changes a user's role in a catalog. Organization administrators only.</summary>

@@ -459,3 +459,13 @@ body {
   overflow-wrap: anywhere;
   text-align: left;
 }
+
+/* Catalog members (administrators) */
+.role-legend {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.member-subject {
+  overflow-wrap: anywhere;
+}

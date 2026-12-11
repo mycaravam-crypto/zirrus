@@ -310,6 +310,8 @@ public sealed class IngestionUseCaseTests
 
         public Task<CatalogMembership?> FindMembershipAsync(Catalog catalog, string subject, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public Task<IReadOnlyList<CatalogMembership>> ListMembershipsAsync(Catalog catalog, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public void Add(Catalog catalog) => throw new NotSupportedException();
 
         public void Add(CatalogMembership membership) => throw new NotSupportedException();
