@@ -160,14 +160,3 @@ export async function fetchAsset(client: ZirrusClient, catalogId: string, assetI
   return data;
 }
 
-/**
- * Uploader of an asset, when the API reports it. The four-eyes rule needs it to disable Approve for
- * one's own uploads; until AssetDetails carries `createdBy`, this returns undefined and the server's
- * 403 explains instead.
- * @param asset Asset details.
- * @returns The uploader's subject, or undefined.
- */
-export function uploaderOf(asset: object): string | undefined {
-  const createdBy = (asset as { createdBy?: unknown }).createdBy;
-  return typeof createdBy === "string" ? createdBy : undefined;
-}

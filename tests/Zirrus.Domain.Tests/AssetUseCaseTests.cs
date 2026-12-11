@@ -296,6 +296,8 @@ public sealed class AssetUseCaseTests
         own.Activate(Now, requiresApproval: true);
         _assets.Items.Add(own);
         _reviews.AllowSelfApproval = true;
+        Assert.True((await For("rita").GetAsync(_press.Id, own.Id, Ct)).Value!.UploadedByYou);
+        Assert.False((await For("erin").GetAsync(_press.Id, own.Id, Ct)).Value!.UploadedByYou);
         Assert.Equal(OperationStatus.Ok, (await Review("rita").DecideAsync(_press.Id, own.Id, ReviewDecision.Approve, null, own.Revision, Ct)).Status);
         Assert.Equal(ReviewStatus.Approved, own.ReviewStatus);
     }

@@ -21,6 +21,7 @@ namespace Zirrus.Application.Assets;
 /// <param name="UpdatedAt">Last change (UTC).</param>
 /// <param name="Rating">Rating summary, including the caller's own rating.</param>
 /// <param name="ReviewStatus">Review status (ADR 0013): <c>not-required</c>, <c>pending</c>, <c>approved</c>, <c>changes-requested</c> or <c>rejected</c>.</param>
+/// <param name="UploadedByYou">The caller uploaded the asset, so the four-eyes rule stops them approving it unless the catalog allows self-approval. The uploader's identity is not exposed.</param>
 public sealed record AssetDetails(
     Guid Id,
     Guid CatalogId,
@@ -35,18 +36,21 @@ public sealed record AssetDetails(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     RatingSummary Rating,
-    string ReviewStatus)
+    string ReviewStatus,
+    bool UploadedByYou)
 {
     /// <summary>Maps an asset to the read model.</summary>
     /// <param name="asset">Asset.</param>
+    /// <param name="caller">The caller's subject, or null when unknown.</param>
     /// <param name="myRating">The caller's own stars, or null.</param>
     /// <returns>The details.</returns>
-    public static AssetDetails From(Asset asset, int? myRating = null)
+    public static AssetDetails From(Asset asset, string? caller, int? myRating = null)
     {
         ArgumentNullException.ThrowIfNull(asset);
         return new(asset.Id, asset.CatalogId, asset.FileName, asset.MediaType, asset.SizeBytes, asset.Sha256,
             asset.State.ToString().ToLowerInvariant(), asset.StatusReason, ParseObject(asset.Metadata), asset.Revision, asset.CreatedAt, asset.UpdatedAt,
-            RatingSummary.From(asset.RatingCount, asset.RatingSum, myRating), ReviewStatusNames.Of(asset.ReviewStatus));
+            RatingSummary.From(asset.RatingCount, asset.RatingSum, myRating), ReviewStatusNames.Of(asset.ReviewStatus),
+            caller is not null && string.Equals(asset.CreatedBy, caller, StringComparison.Ordinal));
     }
 
     private static JsonElement ParseObject(string json)
@@ -445,7 +449,7 @@ public sealed class AssetUseCases(IAssetStore assets, CatalogAccess access, Time
         var canEdit = await access.CanEditAsync(catalogId, cancellationToken);
         var asset = await assets.FindAsync(catalogId, assetId, cancellationToken);
         return asset is not null && asset.IsVisibleTo(canEdit)
-            ? OperationResult.Ok(AssetDetails.From(asset, await assets.FindRatingAsync(asset.Id, access.Subject!, cancellationToken)))
+            ? OperationResult.Ok(AssetDetails.From(asset, access.Subject, await assets.FindRatingAsync(asset.Id, access.Subject!, cancellationToken)))
             : OperationResult.Fail<AssetDetails>(OperationStatus.NotFound, NotFound);
     }
 
@@ -516,7 +520,7 @@ public sealed class AssetUseCases(IAssetStore assets, CatalogAccess access, Time
         // writers that loaded the same revision at the same time.
         audit.Record(new AuditEntry(AuditActions.MetadataUpdate, access.Subject!, access.OrganizationId, catalogId, asset.Id, $"revision={asset.Revision}"));
         return await assets.TrySaveChangesAsync(cancellationToken)
-            ? OperationResult.Ok(AssetDetails.From(asset, await assets.FindRatingAsync(asset.Id, access.Subject!, cancellationToken)))
+            ? OperationResult.Ok(AssetDetails.From(asset, access.Subject, await assets.FindRatingAsync(asset.Id, access.Subject!, cancellationToken)))
             : OperationResult.Fail<AssetDetails>(OperationStatus.PreconditionFailed, "The asset was changed by another request.");
     }
 

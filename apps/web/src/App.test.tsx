@@ -27,6 +27,7 @@ const details = (overrides: Record<string, unknown> = {}) => ({
   ...summary,
   catalogId,
   sha256: "ab".repeat(32),
+  uploadedByYou: false,
   metadata: { title: "Harbour", rating: 5 },
   revision: 4,
   ...overrides,
@@ -718,7 +719,7 @@ test("editors see the requested changes and resubmit with If-Match", async () =>
 });
 
 test("approvers cannot approve their own upload unless the catalog allows it", async () => {
-  const { pane } = await openPending("approver", { [`GET ${assetUrl}`]: () => json(200, pending({ createdBy: "u1" })) });
+  const { pane } = await openPending("approver", { [`GET ${assetUrl}`]: () => json(200, pending({ uploadedByYou: true })) });
   const approve = await within(pane).findByRole("button", { name: "Approve" });
   expect(approve).toBeDisabled();
   expect(approve).toHaveAccessibleDescription(/You uploaded this asset/);
@@ -731,7 +732,7 @@ test("self-approval enabled: uploaders may approve their own upload", async () =
     "GET /api/v1/catalogs": catalogs("approver", true, true),
     "GET /api/v1/antiforgery": csrf,
     [`GET ${assetsPath}`]: () => json(200, { items: [pendingSummary], nextCursor: null }),
-    [`GET ${assetUrl}`]: () => json(200, pending({ createdBy: "u1" })),
+    [`GET ${assetUrl}`]: () => json(200, pending({ uploadedByYou: true })),
   });
   fireEvent.click(await screen.findByRole("button", { name: /Press photos/ }));
   fireEvent.click(await screen.findByRole("button", { name: /^Open\s+harbour\.jpg/ }));

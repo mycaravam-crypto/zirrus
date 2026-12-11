@@ -5,7 +5,7 @@ import type { AssetSummary, ZirrusClient } from "@zirrus/api-client";
 import { useId, useRef, useState } from "react";
 import { ApiError, assetPath, decisionsFor, fetchAsset } from "../api";
 import { t } from "../i18n";
-import { DecisionButtons, Note, ReviewBadge, useReviewActions, useSelfApprovalBlocked, type ReviewAction } from "./AssetReview";
+import { DecisionButtons, Note, ReviewBadge, useReviewActions, selfApprovalBlocked, type ReviewAction } from "./AssetReview";
 import { assetKey, reviewQueueKey } from "./keys";
 
 /** Small pages: each row loads its asset's details for the revision sent in If-Match. */
@@ -212,7 +212,7 @@ function LoadedDecisions({
   onDone: (action: ReviewAction) => void;
 }) {
   const review = useReviewActions(client, catalogId, asset, onDone);
-  const selfBlocked = useSelfApprovalBlocked(asset, allowSelfApproval);
+  const selfBlocked = selfApprovalBlocked(asset, allowSelfApproval);
   const actions = asset.state === "active" ? decisionsFor(asset.reviewStatus) : [];
   return <DecisionButtons review={review} actions={actions} selfBlocked={selfBlocked} showDone={false} />;
 }

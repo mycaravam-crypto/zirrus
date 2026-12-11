@@ -519,6 +519,8 @@ export interface components {
             rating: components["schemas"]["RatingSummary"];
             /** @description Review status (ADR 0013): `not-required`, `pending`, `approved`, `changes-requested` or `rejected`. */
             reviewStatus: string;
+            /** @description The caller uploaded the asset, so the four-eyes rule stops them approving it unless the catalog allows self-approval. The uploader's identity is not exposed. */
+            uploadedByYou: boolean;
         };
         /** @description Counts for a search, scoped exactly like its results (catalog, active assets, filters). */
         AssetFacets: {

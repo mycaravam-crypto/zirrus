@@ -1,9 +1,9 @@
 import { Badge, Button, Group, Modal, Paper, Stack, Text, Textarea, Title } from "@mantine/core";
 import { IconAlertCircle, IconAlertTriangle, IconCircleCheck, IconMessage } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import type { AssetDetails, CurrentUserInfo, ReviewEntry, ZirrusClient } from "@zirrus/api-client";
+import type { AssetDetails, ReviewEntry, ZirrusClient } from "@zirrus/api-client";
 import { useId, useState } from "react";
-import { ApiError, csrfToken, decisionsFor, problemTitle, publishedReviewStatuses, uploaderOf, type ReviewDecision } from "../api";
+import { ApiError, csrfToken, decisionsFor, problemTitle, publishedReviewStatuses, type ReviewDecision } from "../api";
 import { t, tryTranslate } from "../i18n";
 import { assetKey, assetsKey, catalogFacetsKey, reviewQueueKey, reviewsKey } from "./keys";
 
@@ -176,10 +176,8 @@ type ReviewActions = ReturnType<typeof useReviewActions>;
  * @param allowSelfApproval The catalog's setting.
  * @returns True when Approve should be disabled.
  */
-export function useSelfApprovalBlocked(asset: AssetDetails, allowSelfApproval: boolean) {
-  const me = useQueryClient().getQueryData<CurrentUserInfo | null>(["me"]);
-  const uploader = uploaderOf(asset);
-  return !allowSelfApproval && me != null && uploader !== undefined && uploader === me.subject;
+export function selfApprovalBlocked(asset: AssetDetails, allowSelfApproval: boolean) {
+  return !allowSelfApproval && asset.uploadedByYou;
 }
 
 /**
@@ -317,7 +315,7 @@ export function AssetReview({
 }) {
   const headingId = useId();
   const review = useReviewActions(client, catalogId, asset);
-  const selfBlocked = useSelfApprovalBlocked(asset, allowSelfApproval);
+  const selfBlocked = selfApprovalBlocked(asset, allowSelfApproval);
   const history = useQuery({
     queryKey: reviewsKey(catalogId, asset.id),
     queryFn: async () => {

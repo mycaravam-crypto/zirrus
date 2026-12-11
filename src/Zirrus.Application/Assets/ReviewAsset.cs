@@ -139,7 +139,7 @@ public sealed class ReviewAsset(IAssetStore assets, IAssetReviewStore reviews, C
         audit.Record(new AuditEntry(action, subject, access.OrganizationId, catalogId, asset.Id,
             $"from={ReviewStatusNames.Of(review.FromStatus)}; to={ReviewStatusNames.Of(review.ToStatus)}; revision={asset.Revision}"));
         return await assets.TrySaveChangesAsync(cancellationToken)
-            ? OperationResult.Ok(AssetDetails.From(asset, await assets.FindRatingAsync(asset.Id, subject, cancellationToken)))
+            ? OperationResult.Ok(AssetDetails.From(asset, subject, await assets.FindRatingAsync(asset.Id, subject, cancellationToken)))
             : OperationResult.Fail<AssetDetails>(OperationStatus.PreconditionFailed, "The asset was changed by another request.");
     }
 

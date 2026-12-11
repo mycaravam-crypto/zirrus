@@ -236,6 +236,10 @@ public sealed class ApprovalTests(PostgresFixture fixture) : IClassFixture<Postg
 
         var listed = await erin.GetFromJsonAsync<JsonElement>(Url("/api/v1/catalogs"), Api.Ct);
         Assert.False(listed.EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == catalog.Id).GetProperty("allowSelfApproval").GetBoolean());
+        var asErin = await erin.GetFromJsonAsync<JsonElement>(Url(path), Api.Ct);
+        Assert.True(asErin.GetProperty("uploadedByYou").GetBoolean());
+        Assert.False(asErin.TryGetProperty("createdBy", out _)); // the uploader's identity is not exposed
+        Assert.False((await alice.GetFromJsonAsync<JsonElement>(Url(path), Api.Ct)).GetProperty("uploadedByYou").GetBoolean());
         Assert.Equal(HttpStatusCode.Forbidden, (await DecideAsync(erin, path, "approve", held.Revision)).StatusCode);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await Api.SendAsync(alice, HttpMethod.Patch, catalogPath, new { })).StatusCode);
