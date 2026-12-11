@@ -9,6 +9,7 @@ import { stateColor, stateLabel } from "./AssetGrid";
 import { assetKey, assetsKey } from "./keys";
 import { AssetCategories } from "./AssetCategories";
 import { AssetRating } from "./AssetRating";
+import { AssetReview, ReviewBadge } from "./AssetReview";
 import { MetadataEditor } from "./MetadataEditor";
 
 /**
@@ -16,7 +17,8 @@ import { MetadataEditor } from "./MetadataEditor";
  * @param client API client.
  * @param catalogId Catalog of the asset.
  * @param assetId Asset to show.
- * @param canEdit Whether the user may retry and edit (editor or administrator).
+ * @param canEdit Whether the user may retry and edit (editor, approver or administrator).
+ * @param canDecide Whether the user may approve or reject (approver or administrator).
  * @param onClose Called when the user closes the pane.
  */
 export function AssetDetail({
@@ -24,12 +26,14 @@ export function AssetDetail({
   catalogId,
   assetId,
   canEdit,
+  canDecide,
   onClose,
 }: {
   client: ZirrusClient;
   catalogId: string;
   assetId: string;
   canEdit: boolean;
+  canDecide: boolean;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -114,9 +118,12 @@ export function AssetDetail({
           <dl className="facts">
             <dt>{t("detail.state")}</dt>
             <dd>
-              <Badge variant="filled" color={stateColor[asset.data.state] ?? "gray.8"}>
-                {stateLabel(asset.data.state)}
-              </Badge>
+              <Group gap={6}>
+                <Badge variant="filled" color={stateColor[asset.data.state] ?? "gray.8"}>
+                  {stateLabel(asset.data.state)}
+                </Badge>
+                {asset.data.state === "active" && <ReviewBadge status={asset.data.reviewStatus} size="md" />}
+              </Group>
             </dd>
             {asset.data.statusReason && (
               <>
@@ -181,6 +188,12 @@ export function AssetDetail({
             <>
               <Divider />
               <AssetRating client={client} catalogId={catalogId} assetId={assetId} rating={ratingOf(asset.data)} />
+            </>
+          )}
+          {canEdit && (
+            <>
+              <Divider />
+              <AssetReview client={client} catalogId={catalogId} asset={asset.data} canDecide={canDecide} />
             </>
           )}
           <Divider />

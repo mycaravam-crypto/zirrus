@@ -4,11 +4,14 @@
 :root[data-mantine-color-scheme="light"] {
   --mantine-color-dimmed: var(--mantine-color-gray-7);
   --app-surface: var(--mantine-color-gray-0);
+  /* Mantine's default error red (red-6) is 3.3:1 on white; field errors need 4.5:1. */
+  --mantine-color-error: var(--mantine-color-red-9);
 }
 
 :root[data-mantine-color-scheme="dark"] {
   --mantine-color-dimmed: var(--mantine-color-dark-1);
   --app-surface: var(--mantine-color-dark-8);
+  --mantine-color-error: var(--mantine-color-red-4);
 }
 
 body {
@@ -375,4 +378,39 @@ body {
 
 .search-options > * {
   min-width: 180px;
+}
+
+/* Review history (ADR 0013) */
+.review-history {
+  display: grid;
+  gap: 8px;
+}
+
+.review-history li {
+  padding-left: 10px;
+  border-left: 2px solid var(--mantine-color-default-border);
+}
+
+.review-comment {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Inline problem notes: colored icon, body-colored text (AA in both schemes). */
+.note-error svg {
+  color: var(--mantine-color-red-9);
+  flex-shrink: 0;
+}
+
+.note-warning svg {
+  color: var(--mantine-color-orange-9);
+  flex-shrink: 0;
+}
+
+:root[data-mantine-color-scheme="dark"] .note-error svg {
+  color: var(--mantine-color-red-4);
+}
+
+:root[data-mantine-color-scheme="dark"] .note-warning svg {
+  color: var(--mantine-color-orange-4);
 }
