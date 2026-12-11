@@ -1,7 +1,7 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-11
-issue: to be created
+issue: https://github.com/mycaravam-crypto/zirrus/issues/1#issuecomment-7636449763
 ---
 
 # ADR 0013: Asset approval and rating
@@ -96,7 +96,7 @@ Decided by the repository owner on 2026-12-11:
 - Self-approval stays blocked by default for everyone, administrators included; an administrator can allow it per catalog with `AllowSelfApproval` (phase 3).
 
 ## Status
-Proposed. On 2026-12-11 the repository owner asked for this ADR and for implementation to begin; phases 1–3 (ratings, approval core, review queue, request-changes and resubmit, self-approval setting) and the members tab for granting the approver role are implemented on that instruction and merged (#103, #105). Acceptance follows the process in the [ADR index](README.md).
+Accepted. On 2026-12-11 the repository owner asked for this ADR and for implementation to begin; phases 1–3 (ratings, approval core, review queue, request-changes and resubmit, self-approval setting) and the members tab for granting the approver role are implemented and merged (#103, #105). The owner accepted the ADR the same day, recorded with its scope under [#1](https://github.com/mycaravam-crypto/zirrus/issues/1#issuecomment-7636449763). Like the 2026-12-07 approval, acceptance covers the development architecture and is not production authorization. Notifications, multi-step approval and expiring approvals remain deferred.
 
 ### Phase 2 implementation notes
 - API names of review statuses are kebab-case: `not-required`, `pending`, `approved`, `changes-requested`, `rejected`. `changes-requested` exists in the schema but no phase 2 decision produces it (phase 3).
