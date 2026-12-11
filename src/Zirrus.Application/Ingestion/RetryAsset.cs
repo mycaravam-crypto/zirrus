@@ -59,6 +59,6 @@ public sealed class RetryAsset(IIngestionStore store, CatalogAccess access, Time
         audit.Record(new AuditEntry(AuditActions.Retry, access.Subject!, access.OrganizationId, catalogId, asset.Id, $"stage={stage}"));
         await store.SaveChangesAsync(cancellationToken);
 
-        return OperationResult.Ok(AssetDetails.From(asset));
+        return OperationResult.Ok(AssetDetails.From(asset, access.Subject));
     }
 }

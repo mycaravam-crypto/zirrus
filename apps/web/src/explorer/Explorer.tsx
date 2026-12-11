@@ -1,16 +1,20 @@
-import { Alert, AppShell, Badge, Center, Group, NavLink, ScrollArea, Skeleton, Stack, Text, ThemeIcon, Title } from "@mantine/core";
+import { Alert, AppShell, Badge, Center, Group, NavLink, ScrollArea, Skeleton, Stack, Tabs, Text, ThemeIcon, Title } from "@mantine/core";
 import { IconAlertCircle, IconFolder, IconFolderOpen, IconLayoutGrid } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import type { CatalogSummary, ZirrusClient } from "@zirrus/api-client";
 import { useState } from "react";
-import { ApiError, type AssetSort } from "../api";
+import { ApiError, canReview, type AssetSort } from "../api";
 import { t, type MessageKey } from "../i18n";
 import { AssetDetail } from "./AssetDetail";
+import { ApprovalSetting } from "./ApprovalSetting";
+import { CatalogMembers } from "./CatalogMembers";
+import { ReviewQueue } from "./ReviewQueue";
 import { AssetGrid } from "./AssetGrid";
 import { CategoryNav } from "./CategoryNav";
+import { facetsKey } from "./keys";
 import { UploadPanel } from "./UploadPanel";
 
-const accessColor: Record<string, string> = { admin: "grape.9", editor: "brand", viewer: "gray.7" };
+const accessColor: Record<string, string> = { admin: "grape.9", approver: "indigo.9", editor: "brand", viewer: "gray.7" };
 
 /**
  * Catalog navigation, asset grid, upload and detail pane (W6 explorer).
@@ -24,6 +28,8 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [minRating, setMinRating] = useState<number | null>(null);
   const [sort, setSort] = useState<AssetSort>("newest");
+  const [reviewStatus, setReviewStatus] = useState<string | null>(null);
+  const [view, setView] = useState<"assets" | "queue" | "members">("assets");
   const catalogs = useQuery({
     queryKey: ["catalogs"],
     queryFn: async () => {
@@ -34,6 +40,40 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
   });
   const catalog = catalogs.data?.find((c) => c.id === catalogId) ?? null;
   const canEdit = catalog !== null && catalog.access !== "viewer";
+  // Tab count of assets waiting for approval: the facets total under reviewStatus=pending.
+  const queueCount = useQuery({
+    queryKey: facetsKey(catalogId ?? "", "", null, "pending"),
+    queryFn: async () => {
+      const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets/facets", {
+        params: { path: { catalogId: catalogId ?? "" }, query: { reviewStatus: "pending" } },
+      });
+      if (data === undefined) throw new ApiError(response.status, "Could not load counts");
+      return data;
+    },
+    enabled: canEdit,
+  });
+  const waiting = queueCount.data === undefined ? undefined : Number(queueCount.data.total);
+
+  const grid =
+    catalog === null ? null : (
+      <AssetGrid
+        key={catalog.id}
+        client={client}
+        catalogId={catalog.id}
+        search={search}
+        onSearch={setSearch}
+        minRating={minRating}
+        onMinRating={setMinRating}
+        sort={sort}
+        onSort={setSort}
+        reviewStatus={canEdit ? reviewStatus : null}
+        onReviewStatus={canEdit ? setReviewStatus : undefined}
+        categoryId={categoryId}
+        onClearCategory={() => setCategoryId(null)}
+        selected={assetId}
+        onSelect={setAssetId}
+      />
+    );
 
   return (
     <>
@@ -53,7 +93,7 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
             </Stack>
           )}
           {catalogs.isError && (
-            <Alert color="red.9" variant="light" icon={<IconAlertCircle />}>
+            <Alert color="red" variant="light" icon={<IconAlertCircle />}>
               {t("catalogs.failed")}
             </Alert>
           )}
@@ -85,6 +125,8 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
                         setCategoryId(null);
                         setMinRating(null);
                         setSort("newest");
+                        setReviewStatus(null);
+                        setView("assets");
                         onNavigate();
                       }}
                     />
@@ -100,6 +142,7 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
               catalogId={catalog.id}
               search={search}
               minRating={minRating}
+              reviewStatus={reviewStatus}
               selected={categoryId}
               onSelect={(id) => {
                 setCategoryId(id);
@@ -136,29 +179,54 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
                       {canEdit ? t("assets.subtitleEditor") : t("assets.subtitleViewer")}
                     </Text>
                   </div>
+                  {catalog.access === "admin" && <ApprovalSetting client={client} catalog={catalog} />}
                 </Group>
-                {canEdit && <UploadPanel client={client} catalogId={catalog.id} />}
-                <AssetGrid
-                  key={catalog.id}
-                  client={client}
-                  catalogId={catalog.id}
-                  search={search}
-                  onSearch={setSearch}
-                  minRating={minRating}
-                  onMinRating={setMinRating}
-                  sort={sort}
-                  onSort={setSort}
-                  categoryId={categoryId}
-                  onClearCategory={() => setCategoryId(null)}
-                  selected={assetId}
-                  onSelect={setAssetId}
-                />
+                {canEdit ? (
+                  <Tabs value={view} onChange={(value) => setView(value === "queue" || value === "members" ? value : "assets")} keepMounted={false}>
+                    <Tabs.List aria-label={t("queue.tabs")} mb="lg">
+                      <Tabs.Tab value="assets">{t("queue.tabAssets")}</Tabs.Tab>
+                      <Tabs.Tab value="queue">{waiting === undefined ? t("queue.tabQueue") : t("queue.tabQueueCount", { count: waiting })}</Tabs.Tab>
+                      {catalog.access === "admin" && <Tabs.Tab value="members">{t("members.tab")}</Tabs.Tab>}
+                    </Tabs.List>
+                    <Tabs.Panel value="assets">
+                      <Stack gap="lg">
+                        <UploadPanel client={client} catalogId={catalog.id} />
+                        {grid}
+                      </Stack>
+                    </Tabs.Panel>
+                    <Tabs.Panel value="queue">
+                      <ReviewQueue
+                        key={catalog.id}
+                        client={client}
+                        catalogId={catalog.id}
+                        canDecide={canReview(catalog.access)}
+                        allowSelfApproval={catalog.allowSelfApproval}
+                        onOpen={setAssetId}
+                      />
+                    </Tabs.Panel>
+                    {catalog.access === "admin" && (
+                      <Tabs.Panel value="members">
+                        <CatalogMembers key={catalog.id} client={client} catalogId={catalog.id} />
+                      </Tabs.Panel>
+                    )}
+                  </Tabs>
+                ) : (
+                  grid
+                )}
               </Stack>
             )}
           </section>
 
           {catalog !== null && assetId !== null && (
-            <AssetDetail client={client} catalogId={catalog.id} assetId={assetId} canEdit={canEdit} onClose={() => setAssetId(null)} />
+            <AssetDetail
+              client={client}
+              catalogId={catalog.id}
+              assetId={assetId}
+              canEdit={canEdit}
+              canDecide={canReview(catalog.access)}
+              allowSelfApproval={catalog.allowSelfApproval}
+              onClose={() => setAssetId(null)}
+            />
           )}
         </div>
       </AppShell.Main>

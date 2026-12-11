@@ -51,6 +51,36 @@ public static class AuditActions
     /// <summary>A soft-deleted asset was purged after its retention period: blobs, renditions and category links removed.</summary>
     public const string Purge = "asset.purge";
 
+    /// <summary>A user set or changed their rating of an asset (ADR 0013).</summary>
+    public const string RatingSet = "asset.rating_set";
+
+    /// <summary>A user removed their rating of an asset (ADR 0013).</summary>
+    public const string RatingDelete = "asset.rating_delete";
+
+    /// <summary>An approver approved an asset (ADR 0013).</summary>
+    public const string ReviewApprove = "asset.review_approve";
+
+    /// <summary>An approver rejected an asset.</summary>
+    public const string ReviewReject = "asset.review_reject";
+
+    /// <summary>An approver withdrew an approval, holding the asset for review again.</summary>
+    public const string ReviewRevoke = "asset.review_revoke";
+
+    /// <summary>An approver reopened a rejected asset for review.</summary>
+    public const string ReviewReopen = "asset.review_reopen";
+
+    /// <summary>An approver asked the editors for changes to an asset.</summary>
+    public const string ReviewRequestChanges = "asset.review_request_changes";
+
+    /// <summary>An editor resubmitted an asset for review after changes were requested.</summary>
+    public const string ReviewResubmit = "asset.review_resubmit";
+
+    /// <summary>An administrator allowed or forbade self-approval in a catalog.</summary>
+    public const string CatalogSelfApprovalUpdate = "catalog.self_approval_update";
+
+    /// <summary>An administrator turned a catalog's approval requirement on or off.</summary>
+    public const string CatalogApprovalUpdate = "catalog.approval_update";
+
     /// <summary>A catalog was created.</summary>
     public const string CatalogCreate = "catalog.create";
 

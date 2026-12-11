@@ -4,11 +4,14 @@
 :root[data-mantine-color-scheme="light"] {
   --mantine-color-dimmed: var(--mantine-color-gray-7);
   --app-surface: var(--mantine-color-gray-0);
+  /* Mantine's default error red (red-6) is 3.3:1 on white; field errors need 4.5:1. */
+  --mantine-color-error: var(--mantine-color-red-9);
 }
 
 :root[data-mantine-color-scheme="dark"] {
   --mantine-color-dimmed: var(--mantine-color-dark-1);
   --app-surface: var(--mantine-color-dark-8);
+  --mantine-color-error: var(--mantine-color-red-4);
 }
 
 body {
@@ -375,4 +378,94 @@ body {
 
 .search-options > * {
   min-width: 180px;
+}
+
+/* Review history (ADR 0013) */
+.review-history {
+  display: grid;
+  gap: 8px;
+}
+
+.review-history li {
+  padding-left: 10px;
+  border-left: 2px solid var(--mantine-color-default-border);
+}
+
+.review-comment {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Inline problem notes: colored icon, body-colored text (AA in both schemes). */
+.note-error svg {
+  color: var(--mantine-color-red-9);
+  flex-shrink: 0;
+}
+
+.note-warning svg {
+  color: var(--mantine-color-orange-9);
+  flex-shrink: 0;
+}
+
+:root[data-mantine-color-scheme="dark"] .note-error svg {
+  color: var(--mantine-color-red-4);
+}
+
+:root[data-mantine-color-scheme="dark"] .note-warning svg {
+  color: var(--mantine-color-orange-4);
+}
+
+/*
+ * Alert titles keep the body text color: Mantine's tinted title color is below 4.5:1 on its own light
+ * background for orange and yellow. The icon and background still carry the tone.
+ */
+.mantine-Alert-root[data-variant="light"] .mantine-Alert-title {
+  color: var(--mantine-color-text);
+}
+
+/* Change request and review queue (ADR 0013 phase 3) */
+.change-request {
+  background: var(--mantine-color-default-hover);
+}
+
+.change-request-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--mantine-color-grape-9);
+}
+
+:root[data-mantine-color-scheme="dark"] .change-request-icon {
+  color: var(--mantine-color-grape-4);
+}
+
+.review-queue {
+  display: grid;
+  gap: var(--mantine-spacing-sm);
+}
+
+.queue-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+  color: var(--mantine-color-dimmed);
+}
+
+.queue-name {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* Catalog members (administrators) */
+.role-legend {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.member-subject {
+  overflow-wrap: anywhere;
 }

@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ApiError, assetPath, pendingStates, ratingOf, ratingQuery, type AssetSort } from "../api";
 import { formatDecimal, t, type MessageKey } from "../i18n";
 import { endSession } from "../queryClient";
+import { ReviewBadge, reviewStatusLabel } from "./AssetReview";
 import { useCategories } from "./CategoryNav";
 import { assetsKey } from "./keys";
 
@@ -27,6 +28,9 @@ const stateIcon: Record<string, ReactNode> = {
   failed: <IconAlertTriangle size={30} stroke={1.5} />,
 };
 
+/** Review statuses offered in the filter, in workflow order. */
+const reviewStatuses = ["pending", "approved", "rejected", "not-required"];
+
 /** Columns by the grid's own width (container queries), so the detail pane does not squeeze cards. */
 const gridCols = { base: 2, "540px": 3, "760px": 4, "1000px": 5 };
 
@@ -42,6 +46,8 @@ const gridCols = { base: 2, "540px": 3, "760px": 4, "1000px": 5 };
  * @param onMinRating Called with a new minimum rating.
  * @param sort Sort order of the list.
  * @param onSort Called with a new sort order.
+ * @param reviewStatus Review status filter, or null for any.
+ * @param onReviewStatus Called with a new review status filter; omitted for viewers, who get no filter.
  * @param categoryId Category filter, or null.
  * @param onClearCategory Called to remove the category filter.
  * @param selected ID of the asset open in the detail pane, if any.
@@ -56,6 +62,8 @@ export function AssetGrid({
   onMinRating,
   sort,
   onSort,
+  reviewStatus,
+  onReviewStatus,
   categoryId,
   onClearCategory,
   selected,
@@ -69,13 +77,15 @@ export function AssetGrid({
   onMinRating: (minRating: number | null) => void;
   sort: AssetSort;
   onSort: (sort: AssetSort) => void;
+  reviewStatus: string | null;
+  onReviewStatus?: (reviewStatus: string | null) => void;
   categoryId: string | null;
   onClearCategory: () => void;
   selected: string | null;
   onSelect: (assetId: string) => void;
 }) {
   const [draft, setDraft] = useState(search);
-  const assets = useAssetPages(client, catalogId, search, categoryId, minRating, sort);
+  const assets = useAssetPages(client, catalogId, search, categoryId, minRating, sort, reviewStatus);
   const categories = useCategories(client, catalogId);
   const category = categories.data?.find((c) => c.id === categoryId);
 
@@ -125,6 +135,18 @@ export function AssetGrid({
               { value: "rating", label: t("assets.sortRating") },
             ]}
           />
+          {onReviewStatus !== undefined && (
+            <NativeSelect
+              id="asset-review-status"
+              label={t("review.filter")}
+              value={reviewStatus ?? ""}
+              onChange={(event) => onReviewStatus(event.currentTarget.value === "" ? null : event.currentTarget.value)}
+              data={[
+                { value: "", label: t("review.filterAny") },
+                ...reviewStatuses.map((status) => ({ value: status, label: reviewStatusLabel(status) })),
+              ]}
+            />
+          )}
         </Group>
       </form>
       {category !== undefined && (
@@ -134,7 +156,7 @@ export function AssetGrid({
           </Badge>
         </Group>
       )}
-      <AssetResults assets={assets} catalogId={catalogId} selected={selected} onSelect={onSelect} searching={search !== "" || categoryId !== null || minRating !== null} />
+      <AssetResults assets={assets} catalogId={catalogId} selected={selected} onSelect={onSelect} searching={search !== "" || categoryId !== null || minRating !== null || reviewStatus !== null} />
     </Stack>
   );
 }
@@ -150,14 +172,22 @@ export function AssetGrid({
  * @param categoryId Category filter, or null.
  * @param minRating Minimum average rating, or null.
  * @param sort Sort order; cursors are only valid with the sort they came from, so it is part of the key.
+ * @param reviewStatus Review status filter, or null.
  * @returns The infinite query.
  */
-function useAssetPages(client: ZirrusClient, catalogId: string, search: string, categoryId: string | null, minRating: number | null, sort: AssetSort) {
+function useAssetPages(
+  client: ZirrusClient,
+  catalogId: string,
+  search: string,
+  categoryId: string | null,
+  minRating: number | null,
+  sort: AssetSort,
+  reviewStatus: string | null,
+) {
   const queryClient = useQueryClient();
-  const queryKey = [...assetsKey(catalogId), search, categoryId, minRating, sort] as const;
+  const queryKey = [...assetsKey(catalogId), search, categoryId, minRating, sort, reviewStatus] as const;
   const fetchPage = async (cursor: string | undefined) => {
-    // minRating and sort are not in the generated client yet (ADR 0013); the cast keeps the typed call.
-    const query = { cursor, q: search || undefined, categoryId: categoryId ?? undefined, ...ratingQuery(minRating, sort) } as { cursor?: string; q?: string; categoryId?: string };
+    const query = { cursor, q: search || undefined, categoryId: categoryId ?? undefined, ...ratingQuery(minRating, sort), reviewStatus: reviewStatus ?? undefined };
     const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets", {
       params: { path: { catalogId }, query },
     });
@@ -196,7 +226,7 @@ function useAssetPages(client: ZirrusClient, catalogId: string, search: string, 
     }, 3000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- queryKey and fetchPage are derived from these values
-  }, [pending, catalogId, search, categoryId, minRating, sort, queryClient]);
+  }, [pending, catalogId, search, categoryId, minRating, sort, reviewStatus, queryClient]);
 
   return query;
 }
@@ -240,7 +270,7 @@ function AssetResults({
   }
   if (assets.isError) {
     return (
-      <Alert color="red.9" variant="light" icon={<IconAlertCircle />}>
+      <Alert color="red" variant="light" icon={<IconAlertCircle />}>
         {t("assets.failed")}
       </Alert>
     );
@@ -273,6 +303,7 @@ function AssetResults({
                     <span className="sr-only">{t("assets.openPrefix")}</span> {asset.fileName}
                   </span>
                   <TileRating asset={asset} />
+                  {asset.state === "active" && <ReviewBadge status={asset.reviewStatus} />}
                   {asset.state !== "active" && (
                     <Badge size="sm" variant="filled" color={stateColor[asset.state] ?? "gray.8"} className="asset-card-badge">
                       {stateLabel(asset.state)}
@@ -300,7 +331,7 @@ function AssetResults({
  */
 function TileRating({ asset }: { asset: AssetSummary }) {
   const rating = ratingOf(asset);
-  if (rating === undefined || rating.count === 0 || rating.average === null) return null;
+  if (rating.count === 0 || rating.average === null) return null;
   const average = formatDecimal(rating.average);
   return (
     <span className="asset-card-rating">

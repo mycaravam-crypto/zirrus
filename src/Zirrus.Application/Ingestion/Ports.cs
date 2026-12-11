@@ -59,6 +59,12 @@ public interface IIngestionStore
     /// <returns>The tracked asset, or null.</returns>
     Task<Asset?> FindAssetAsync(Guid catalogId, Guid assetId, CancellationToken cancellationToken);
 
+    /// <summary>Reads whether the catalog currently requires approval of newly activated assets (ADR 0013).</summary>
+    /// <param name="catalogId">Catalog.</param>
+    /// <param name="cancellationToken">Cancels the lookup.</param>
+    /// <returns>The setting; false for an unknown catalog.</returns>
+    Task<bool> RequiresApprovalAsync(Guid catalogId, CancellationToken cancellationToken);
+
     /// <summary>Stages a new asset.</summary>
     /// <param name="asset">Asset.</param>
     void Add(Asset asset);

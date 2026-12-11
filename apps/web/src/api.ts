@@ -1,4 +1,4 @@
-import type { UploadResult, ZirrusClient } from "@zirrus/api-client";
+import type { ApiRatingSummary, UploadResult, ZirrusClient } from "@zirrus/api-client";
 
 /** An API failure with its HTTP status; 401 means the session ended. */
 export class ApiError extends Error {
@@ -85,19 +85,20 @@ export interface RatingSummary {
 export type AssetSort = "newest" | "rating";
 
 /**
- * The rating summary of an asset from the API, if the server sent one.
- * The generated client predates ratings, so this reads the field defensively.
+ * Normalizes an API rating summary. The OpenAPI document allows numbers as strings, so values are
+ * converted once here.
  * @param asset Asset details or list item.
- * @returns The summary, or undefined for servers without ratings.
+ * @returns The summary.
  */
-export function ratingOf(asset: object): RatingSummary | undefined {
-  const rating = (asset as { rating?: unknown }).rating;
-  if (typeof rating !== "object" || rating === null || !("count" in rating)) return undefined;
-  const value = rating as { count: unknown; average?: unknown; mine?: unknown };
+export function ratingOf(asset: { rating: ApiRatingSummary }): RatingSummary {
+  return toSummary(asset.rating);
+}
+
+function toSummary(rating: ApiRatingSummary): RatingSummary {
   return {
-    count: Number(value.count),
-    average: value.average === null || value.average === undefined ? null : Number(value.average),
-    mine: typeof value.mine === "number" ? value.mine : null,
+    count: Number(rating.count),
+    average: rating.average === null ? null : Number(rating.average),
+    mine: rating.mine === null ? null : Number(rating.mine),
   };
 }
 
@@ -105,12 +106,6 @@ export function ratingOf(asset: object): RatingSummary | undefined {
 export function ratingQuery(minRating: number | null, sort: AssetSort = "newest") {
   return { minRating: minRating ?? undefined, sort: sort === "newest" ? undefined : sort };
 }
-
-/** Calls an endpoint the generated client does not describe yet (same runtime, same middleware). */
-type UntypedCall = (
-  path: string,
-  init: { params: { path: Record<string, string> }; headers: Record<string, string>; body?: unknown },
-) => Promise<{ data?: unknown; error?: unknown; response: Response }>;
 
 /**
  * Sets (stars 1–5) or removes (null) the caller's rating of an asset.
@@ -124,9 +119,44 @@ export async function rateAsset(client: ZirrusClient, catalogId: string, assetId
   const token = await csrfToken(client);
   const path = "/api/v1/catalogs/{catalogId}/assets/{assetId}/rating";
   const init = { params: { path: { catalogId, assetId } }, headers: { "X-CSRF-TOKEN": token } };
-  const { data, error, response } =
-    stars === null ? await (client.DELETE as unknown as UntypedCall)(path, init) : await (client.PUT as unknown as UntypedCall)(path, { ...init, body: { stars } });
-  const summary = data === undefined ? undefined : ratingOf({ rating: data });
-  if (summary === undefined) throw new ApiError(response.status, problemTitle(error, `HTTP ${response.status}`));
-  return summary;
+  const { data, error, response } = stars === null ? await client.DELETE(path, init) : await client.PUT(path, { ...init, body: { stars } });
+  if (data === undefined) throw new ApiError(response.status, problemTitle(error, `HTTP ${response.status}`));
+  return toSummary(data);
 }
+
+/** Review statuses (ADR 0013) under which viewers see an asset. */
+export const publishedReviewStatuses = new Set(["not-required", "approved"]);
+
+/** Review decisions an approver can send. */
+export type ReviewDecision = "approve" | "request-changes" | "reject" | "revoke" | "reopen";
+
+/**
+ * Decisions an approver can make from a review status: approve, request changes or reject from
+ * pending, revoke from a published status, reopen from rejected. changes-requested has none: an
+ * editor resubmits instead.
+ * @param status Review status from the API.
+ * @returns The decisions, in display order.
+ */
+export function decisionsFor(status: string): ReviewDecision[] {
+  if (status === "pending") return ["approve", "request-changes", "reject"];
+  if (status === "approved" || status === "not-required") return ["revoke"];
+  if (status === "rejected") return ["reopen"];
+  return [];
+}
+
+/** Whether a catalog role may approve or reject assets. */
+export const canReview = (access: string) => access === "admin" || access === "approver";
+
+/**
+ * Loads one asset with its revision (the ETag sent in If-Match).
+ * @param client API client.
+ * @param catalogId Catalog of the asset.
+ * @param assetId Asset to load.
+ * @returns The asset details.
+ */
+export async function fetchAsset(client: ZirrusClient, catalogId: string, assetId: string) {
+  const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets/{assetId}", { params: { path: { catalogId, assetId } } });
+  if (data === undefined) throw new ApiError(response.status, "Could not load the asset");
+  return data;
+}
+
