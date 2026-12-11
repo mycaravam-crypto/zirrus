@@ -128,16 +128,17 @@ export async function rateAsset(client: ZirrusClient, catalogId: string, assetId
 export const publishedReviewStatuses = new Set(["not-required", "approved"]);
 
 /** Review decisions an approver can send. */
-export type ReviewDecision = "approve" | "reject" | "revoke" | "reopen";
+export type ReviewDecision = "approve" | "request-changes" | "reject" | "revoke" | "reopen";
 
 /**
- * Decisions allowed from a review status (approve and reject from pending, revoke from a published
- * status, reopen from rejected). changes-requested has none until phase 3.
+ * Decisions an approver can make from a review status: approve, request changes or reject from
+ * pending, revoke from a published status, reopen from rejected. changes-requested has none: an
+ * editor resubmits instead.
  * @param status Review status from the API.
  * @returns The decisions, in display order.
  */
 export function decisionsFor(status: string): ReviewDecision[] {
-  if (status === "pending") return ["approve", "reject"];
+  if (status === "pending") return ["approve", "request-changes", "reject"];
   if (status === "approved" || status === "not-required") return ["revoke"];
   if (status === "rejected") return ["reopen"];
   return [];
@@ -145,3 +146,28 @@ export function decisionsFor(status: string): ReviewDecision[] {
 
 /** Whether a catalog role may approve or reject assets. */
 export const canReview = (access: string) => access === "admin" || access === "approver";
+
+/**
+ * Loads one asset with its revision (the ETag sent in If-Match).
+ * @param client API client.
+ * @param catalogId Catalog of the asset.
+ * @param assetId Asset to load.
+ * @returns The asset details.
+ */
+export async function fetchAsset(client: ZirrusClient, catalogId: string, assetId: string) {
+  const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets/{assetId}", { params: { path: { catalogId, assetId } } });
+  if (data === undefined) throw new ApiError(response.status, "Could not load the asset");
+  return data;
+}
+
+/**
+ * Uploader of an asset, when the API reports it. The four-eyes rule needs it to disable Approve for
+ * one's own uploads; until AssetDetails carries `createdBy`, this returns undefined and the server's
+ * 403 explains instead.
+ * @param asset Asset details.
+ * @returns The uploader's subject, or undefined.
+ */
+export function uploaderOf(asset: object): string | undefined {
+  const createdBy = (asset as { createdBy?: unknown }).createdBy;
+  return typeof createdBy === "string" ? createdBy : undefined;
+}

@@ -19,6 +19,7 @@ import { MetadataEditor } from "./MetadataEditor";
  * @param assetId Asset to show.
  * @param canEdit Whether the user may retry and edit (editor, approver or administrator).
  * @param canDecide Whether the user may approve or reject (approver or administrator).
+ * @param allowSelfApproval Whether the catalog lets uploaders approve their own assets.
  * @param onClose Called when the user closes the pane.
  */
 export function AssetDetail({
@@ -27,6 +28,7 @@ export function AssetDetail({
   assetId,
   canEdit,
   canDecide,
+  allowSelfApproval,
   onClose,
 }: {
   client: ZirrusClient;
@@ -34,6 +36,7 @@ export function AssetDetail({
   assetId: string;
   canEdit: boolean;
   canDecide: boolean;
+  allowSelfApproval: boolean;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -193,7 +196,7 @@ export function AssetDetail({
           {canEdit && (
             <>
               <Divider />
-              <AssetReview client={client} catalogId={catalogId} asset={asset.data} canDecide={canDecide} />
+              <AssetReview client={client} catalogId={catalogId} asset={asset.data} canDecide={canDecide} allowSelfApproval={allowSelfApproval} />
             </>
           )}
           <Divider />
