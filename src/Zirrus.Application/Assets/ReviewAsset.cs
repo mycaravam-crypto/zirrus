@@ -27,6 +27,12 @@ public sealed record ReviewEntry(string Decision, string From, string To, string
 /// <summary>Port for review history and the review queue (ADR 0013).</summary>
 public interface IAssetReviewStore
 {
+    /// <summary>Reads whether the catalog lets uploaders approve their own assets.</summary>
+    /// <param name="catalogId">Catalog.</param>
+    /// <param name="cancellationToken">Cancels the lookup.</param>
+    /// <returns>The setting.</returns>
+    Task<bool> AllowsSelfApprovalAsync(Guid catalogId, CancellationToken cancellationToken);
+
     /// <summary>Stages a history entry; the asset store's next save commits it with the asset change.</summary>
     /// <param name="review">Entry.</param>
     void Add(AssetReview review);
@@ -47,8 +53,9 @@ public interface IAssetReviewStore
 }
 
 /// <summary>
-/// Review decisions on assets (ADR 0013). Approvers and organization administrators decide; nobody may
-/// approve an asset they uploaded (four-eyes rule). Every decision is revision-checked like a metadata
+/// Review decisions on assets (ADR 0013). Approvers and organization administrators decide; editors
+/// resubmit after changes were requested. Unless the catalog allows self-approval, nobody may approve an
+/// asset they uploaded (four-eyes rule). Every decision is revision-checked like a metadata
 /// edit, recorded in the history and audited.
 /// </summary>
 /// <param name="assets">Asset port; its save commits the decision, history entry and audit event together.</param>
@@ -64,7 +71,7 @@ public sealed class ReviewAsset(IAssetStore assets, IAssetReviewStore reviews, C
     /// <param name="catalogId">Catalog.</param>
     /// <param name="assetId">Asset.</param>
     /// <param name="decision">Decision; <see cref="ReviewDecision.ApprovalDisabled"/> is reserved for the system.</param>
-    /// <param name="comment">Comment; required to reject or revoke.</param>
+    /// <param name="comment">Comment; required to reject, revoke or request changes.</param>
     /// <param name="expectedRevision">Revision the reviewer saw (If-Match).</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The asset after the decision, or NotFound, Forbidden, Invalid, Conflict or PreconditionFailed.</returns>
@@ -82,17 +89,21 @@ public sealed class ReviewAsset(IAssetStore assets, IAssetReviewStore reviews, C
             return OperationResult.Fail<AssetDetails>(OperationStatus.NotFound, NotFound);
         }
 
-        if (!await access.CanApproveAsync(catalogId, cancellationToken))
-        {
-            return OperationResult.Fail<AssetDetails>(OperationStatus.Forbidden, "Review decisions require the approver role.");
-        }
-
         if (decision == ReviewDecision.ApprovalDisabled)
         {
             return OperationResult.Fail<AssetDetails>(OperationStatus.Invalid, "Unknown decision.");
         }
 
-        if (decision == ReviewDecision.Approve && string.Equals(asset.CreatedBy, subject, StringComparison.Ordinal))
+        if (AssetReviewRules.IsApproverDecision(decision)
+                ? !await access.CanApproveAsync(catalogId, cancellationToken)
+                : !await access.CanEditAsync(catalogId, cancellationToken))
+        {
+            return OperationResult.Fail<AssetDetails>(OperationStatus.Forbidden,
+                AssetReviewRules.IsApproverDecision(decision) ? "Review decisions require the approver role." : "Resubmitting requires the editor role.");
+        }
+
+        if (decision == ReviewDecision.Approve && string.Equals(asset.CreatedBy, subject, StringComparison.Ordinal)
+            && !await reviews.AllowsSelfApprovalAsync(catalogId, cancellationToken))
         {
             return OperationResult.Fail<AssetDetails>(OperationStatus.Forbidden, "You cannot approve an asset you uploaded.");
         }
@@ -121,6 +132,8 @@ public sealed class ReviewAsset(IAssetStore assets, IAssetReviewStore reviews, C
             ReviewDecision.Approve => AuditActions.ReviewApprove,
             ReviewDecision.Reject => AuditActions.ReviewReject,
             ReviewDecision.Revoke => AuditActions.ReviewRevoke,
+            ReviewDecision.RequestChanges => AuditActions.ReviewRequestChanges,
+            ReviewDecision.Resubmit => AuditActions.ReviewResubmit,
             _ => AuditActions.ReviewReopen,
         };
         audit.Record(new AuditEntry(action, subject, access.OrganizationId, catalogId, asset.Id,

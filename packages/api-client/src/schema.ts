@@ -228,7 +228,7 @@ export interface paths {
         head?: never;
         /**
          * Change catalog settings (organization administrators only)
-         * @description requiresApproval: newly activated assets wait for an approver before viewers see them. Turning it off approves every held asset and reports how many were published.
+         * @description requiresApproval: newly activated assets wait for an approver before viewers see them; turning it off approves every held asset and reports how many were published. allowSelfApproval: uploaders may approve their own assets (off by default). Omitted fields are unchanged.
          */
         patch: operations["UpdateCatalog"];
         trace?: never;
@@ -379,10 +379,30 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve, reject, revoke or reopen an asset (approvers and administrators)
-         * @description approve: pending → approved; reject: pending → rejected; revoke: approved or not-required → pending; reopen: rejected → pending. Reject and revoke need a comment. Nobody may approve an asset they uploaded. Send the ETag from GET in If-Match; a stale ETag returns 412.
+         * Approve, reject, request changes, revoke or reopen an asset (approvers and administrators)
+         * @description approve: pending → approved; reject: pending → rejected; request-changes: pending → changes-requested; revoke: approved or not-required → pending; reopen: rejected → pending. Reject, request-changes and revoke need a comment. Unless the catalog allows self-approval, nobody may approve an asset they uploaded. Send the ETag from GET in If-Match; a stale ETag returns 412.
          */
         post: operations["ReviewAsset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/review/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resubmit an asset for review after changes were requested (editors)
+         * @description changes-requested → pending. Send the ETag from GET in If-Match; a stale ETag returns 412.
+         */
+        post: operations["ResubmitAsset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -556,6 +576,8 @@ export interface components {
         CatalogApprovalSettings: {
             /** @description New assets wait for an approver. */
             requiresApproval: boolean;
+            /** @description Uploaders may approve their own assets. */
+            allowSelfApproval: boolean;
             /**
              * Format: int32
              * @description Held assets published because approval was turned off.
@@ -595,6 +617,11 @@ export interface components {
              * @default false
              */
             requiresApproval: boolean;
+            /**
+             * @description Uploaders may approve their own assets (ADR 0013).
+             * @default false
+             */
+            allowSelfApproval: boolean;
         };
         /** @description Category tree node returned to clients. */
         CategoryDetails: {
@@ -748,9 +775,9 @@ export interface components {
         };
         /** @description Body of `POST …/review`. */
         ReviewRequest: {
-            /** @description `approve`, `reject`, `revoke` or `reopen`. */
+            /** @description `approve`, `reject`, `request-changes`, `revoke` or `reopen`. */
             decision: string;
-            /** @description Reviewer's comment; required to reject or revoke, at most 1000 characters. */
+            /** @description Reviewer's comment; required to reject, request changes or revoke, at most 1000 characters. */
             comment?: null | string;
         };
         /** @description Public schema representation. */
@@ -771,7 +798,9 @@ export interface components {
         /** @description Request to change catalog settings. */
         UpdateCatalogRequest: {
             /** @description New assets wait for an approver (ADR 0013); null leaves it unchanged. */
-            requiresApproval: null | boolean;
+            requiresApproval?: null | boolean;
+            /** @description Uploaders may approve their own assets; null leaves it unchanged. */
+            allowSelfApproval?: null | boolean;
         };
         /** @description An accepted upload. */
         UploadResult: {
@@ -2082,6 +2111,76 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ResubmitAsset: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string;
+            };
+            path: {
+                catalogId: string;
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDetails"];
                 };
             };
             /** @description Forbidden */

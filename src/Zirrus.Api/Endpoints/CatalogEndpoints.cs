@@ -16,7 +16,8 @@ public sealed record SetCatalogMemberRequest(string Role);
 
 /// <summary>Request to change catalog settings.</summary>
 /// <param name="RequiresApproval">New assets wait for an approver (ADR 0013); null leaves it unchanged.</param>
-public sealed record UpdateCatalogRequest(bool? RequiresApproval);
+/// <param name="AllowSelfApproval">Uploaders may approve their own assets; null leaves it unchanged.</param>
+public sealed record UpdateCatalogRequest(bool? RequiresApproval = null, bool? AllowSelfApproval = null);
 
 /// <summary>Request to create a category.</summary>
 /// <param name="Name">Display name.</param>
@@ -192,16 +193,16 @@ internal static class CatalogEndpoints
         // Turns the catalog's approval requirement on or off (ADR 0013); organization administrators only.
         admin.MapPatch("/{catalogId:guid}", async (Guid catalogId, UpdateCatalogRequest request, CatalogAdministration administration, CancellationToken cancellationToken) =>
             {
-                if (request.RequiresApproval is not { } requiresApproval)
+                if (request.RequiresApproval is null && request.AllowSelfApproval is null)
                 {
-                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Nothing to change: send requiresApproval.");
+                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Nothing to change: send requiresApproval or allowSelfApproval.");
                 }
 
-                return ToHttp(await administration.SetApprovalAsync(catalogId, requiresApproval, cancellationToken));
+                return ToHttp(await administration.SetApprovalAsync(catalogId, request.RequiresApproval, request.AllowSelfApproval, cancellationToken));
             })
             .WithName("UpdateCatalog")
             .WithSummary("Change catalog settings (organization administrators only)")
-            .WithDescription("requiresApproval: newly activated assets wait for an approver before viewers see them. Turning it off approves every held asset and reports how many were published.")
+            .WithDescription("requiresApproval: newly activated assets wait for an approver before viewers see them; turning it off approves every held asset and reports how many were published. allowSelfApproval: uploaders may approve their own assets (off by default). Omitted fields are unchanged.")
             .Produces<CatalogApprovalSettings>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)

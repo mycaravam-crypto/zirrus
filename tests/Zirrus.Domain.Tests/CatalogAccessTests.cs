@@ -340,15 +340,15 @@ public sealed class CatalogAccessTests
         private readonly List<Catalog> _catalogs = [];
         private readonly List<CatalogMembership> _memberships = [];
 
-        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval)>> ListAsync(
+        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval, bool AllowSelfApproval)>> ListAsync(
             Guid organizationId, string? subject, CancellationToken cancellationToken)
         {
-            IReadOnlyList<(Guid, string, DateTimeOffset, CatalogRole?, bool)> rows = _catalogs
+            IReadOnlyList<(Guid, string, DateTimeOffset, CatalogRole?, bool, bool)> rows = _catalogs
                 .Where(c => c.OrganizationId == organizationId)
                 .Select(c => (c, role: _memberships.FirstOrDefault(m => m.CatalogId == c.Id && m.Subject == subject)?.Role))
                 .Where(x => subject is null || x.role is not null)
                 .OrderBy(x => x.c.Name, StringComparer.Ordinal)
-                .Select(x => (x.c.Id, x.c.Name, x.c.CreatedAt, x.role, x.c.RequiresApproval))
+                .Select(x => (x.c.Id, x.c.Name, x.c.CreatedAt, x.role, x.c.RequiresApproval, x.c.AllowSelfApproval))
                 .ToList();
             return Task.FromResult(rows);
         }
@@ -380,10 +380,10 @@ public sealed class CatalogAccessTests
 
         public int HeldAssets { get; set; }
 
-        public Task<int> SaveApprovalSettingAsync(Catalog catalog, DateTimeOffset now, CancellationToken cancellationToken)
+        public Task<int> SaveApprovalSettingAsync(Catalog catalog, bool requirementChanged, DateTimeOffset now, CancellationToken cancellationToken)
         {
             ApprovalSaves++;
-            return Task.FromResult(catalog.RequiresApproval ? 0 : HeldAssets);
+            return Task.FromResult(requirementChanged && !catalog.RequiresApproval ? HeldAssets : 0);
         }
     }
 }

@@ -34,6 +34,26 @@ public sealed class Catalog
     /// </summary>
     public bool RequiresApproval { get; private set; }
 
+    /// <summary>
+    /// Uploaders may approve their own assets (ADR 0013). Off by default: the four-eyes rule applies to
+    /// everyone, administrators included.
+    /// </summary>
+    public bool AllowSelfApproval { get; private set; }
+
+    /// <summary>Allows or forbids self-approval.</summary>
+    /// <param name="allowSelfApproval">New setting.</param>
+    /// <returns>True when the setting changed.</returns>
+    public bool SetAllowSelfApproval(bool allowSelfApproval)
+    {
+        if (AllowSelfApproval == allowSelfApproval)
+        {
+            return false;
+        }
+
+        AllowSelfApproval = allowSelfApproval;
+        return true;
+    }
+
     /// <summary>Turns the approval requirement on or off. Turning it off must also publish held assets, in the same transaction.</summary>
     /// <param name="requiresApproval">New setting.</param>
     /// <returns>True when the setting changed.</returns>

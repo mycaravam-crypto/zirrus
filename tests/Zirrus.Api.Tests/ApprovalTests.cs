@@ -10,9 +10,10 @@ using Zirrus.Infrastructure.Audit;
 namespace Zirrus.Api.Tests;
 
 /// <summary>
-/// ADR 0013 phase 2 on PostgreSQL: assets held for review never reach viewers by any route, approvers
-/// decide with If-Match, the four-eyes rule holds, decisions are recorded and audited, and turning
-/// approval off publishes held assets.
+/// ADR 0013 phases 2 and 3 on PostgreSQL: assets held for review never reach viewers by any route,
+/// approvers decide with If-Match, the four-eyes rule holds unless the catalog allows self-approval,
+/// changes can be requested and resubmitted, decisions are recorded and audited, and turning approval
+/// off publishes held assets.
 /// </summary>
 /// <param name="fixture">Database and API.</param>
 public sealed class ApprovalTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>
@@ -179,6 +180,84 @@ public sealed class ApprovalTests(PostgresFixture fixture) : IClassFixture<Postg
     }
 
     [Fact]
+    public async Task Approvers_request_changes_and_editors_resubmit_with_if_match()
+    {
+        var catalog = await Seed.CatalogAsync(fixture, ("erin", CatalogRole.Editor), ("rita", CatalogRole.Approver), ("victor", CatalogRole.Viewer));
+        var held = await SeedAsync(catalog, ReviewStatus.Pending);
+        var path = $"/api/v1/catalogs/{catalog.Id}/assets/{held.Id}";
+        var queuePath = $"/api/v1/catalogs/{catalog.Id}/review-queue";
+        using var rita = fixture.Api.ClientAs("rita");
+        using var erin = fixture.Api.ClientAs("erin");
+        using var victor = fixture.Api.ClientAs("victor");
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await DecideAsync(rita, path, "request-changes", held.Revision)).StatusCode); // no comment
+        Assert.Equal(HttpStatusCode.Forbidden, (await DecideAsync(erin, path, "request-changes", held.Revision, "crop")).StatusCode);
+        using (var asked = await DecideAsync(rita, path, "request-changes", held.Revision, "crop the logo"))
+        {
+            Assert.Equal(HttpStatusCode.OK, asked.StatusCode);
+            Assert.Equal("changes-requested", (await asked.Content.ReadFromJsonAsync<JsonElement>(Api.Ct)).GetProperty("reviewStatus").GetString());
+        }
+
+        Assert.Empty((await rita.GetFromJsonAsync<JsonElement>(Url(queuePath), Api.Ct)).GetProperty("items").EnumerateArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await victor.GetAsync(Url(path), Api.Ct)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await ResubmitAsync(victor, path, held.Revision + 1)).StatusCode);
+        Assert.Equal(HttpStatusCode.PreconditionRequired, (await ResubmitAsync(erin, path, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, (await ResubmitAsync(erin, path, held.Revision)).StatusCode);
+        using (var resubmitted = await ResubmitAsync(erin, path, held.Revision + 1))
+        {
+            Assert.Equal(HttpStatusCode.OK, resubmitted.StatusCode);
+            Assert.Equal("pending", (await resubmitted.Content.ReadFromJsonAsync<JsonElement>(Api.Ct)).GetProperty("reviewStatus").GetString());
+        }
+
+        Assert.Equal(HttpStatusCode.Conflict, (await ResubmitAsync(erin, path, held.Revision + 2)).StatusCode); // already pending
+        Assert.Single((await rita.GetFromJsonAsync<JsonElement>(Url(queuePath), Api.Ct)).GetProperty("items").EnumerateArray());
+
+        var history = await erin.GetFromJsonAsync<JsonElement>(Url($"{path}/reviews"), Api.Ct);
+        Assert.Equal(
+            [("resubmit", "changes-requested", "pending", "erin"), ("request-changes", "pending", "changes-requested", "rita")],
+            history.EnumerateArray().Select(e => (e.GetProperty("decision").GetString(), e.GetProperty("from").GetString(), e.GetProperty("to").GetString(),
+                e.GetProperty("subject").GetString())));
+        await using var db = fixture.CreateContext();
+        var actions = await db.Set<AuditEvent>().AsNoTracking().Where(e => e.ResourceId == held.Id && e.Action.StartsWith("asset.review"))
+            .OrderBy(e => e.Seq).Select(e => e.Action).ToListAsync(Api.Ct);
+        Assert.Equal([AuditActions.ReviewRequestChanges, AuditActions.ReviewResubmit], actions);
+    }
+
+    [Fact]
+    public async Task Self_approval_is_off_by_default_and_administrators_can_allow_it()
+    {
+        var catalog = await Seed.CatalogAsync(fixture, ("erin", CatalogRole.Approver));
+        var held = await SeedAsync(catalog, ReviewStatus.Pending); // uploaded by erin
+        var path = $"/api/v1/catalogs/{catalog.Id}/assets/{held.Id}";
+        var catalogPath = $"/api/v1/catalogs/{catalog.Id}";
+        using var erin = fixture.Api.ClientAs("erin");
+        using var alice = fixture.Api.ClientAs("alice,admin");
+
+        var listed = await erin.GetFromJsonAsync<JsonElement>(Url("/api/v1/catalogs"), Api.Ct);
+        Assert.False(listed.EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == catalog.Id).GetProperty("allowSelfApproval").GetBoolean());
+        Assert.Equal(HttpStatusCode.Forbidden, (await DecideAsync(erin, path, "approve", held.Revision)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await Api.SendAsync(alice, HttpMethod.Patch, catalogPath, new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Api.SendAsync(erin, HttpMethod.Patch, catalogPath, new { allowSelfApproval = true })).StatusCode);
+        using (var allowed = await Api.SendAsync(alice, HttpMethod.Patch, catalogPath, new { allowSelfApproval = true }))
+        {
+            Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+            var body = await allowed.Content.ReadFromJsonAsync<JsonElement>(Api.Ct);
+            Assert.Equal((true, false, 0), (body.GetProperty("allowSelfApproval").GetBoolean(), body.GetProperty("requiresApproval").GetBoolean(),
+                body.GetProperty("publishedAssets").GetInt32())); // changing only self-approval publishes nothing
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Api.ClientAs("victor").GetAsync(Url(path), Api.Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await DecideAsync(erin, path, "approve", held.Revision)).StatusCode);
+
+        await using var db = fixture.CreateContext();
+        var events = await db.Set<AuditEvent>().AsNoTracking().Where(e => e.CatalogId == catalog.Id && e.Action.StartsWith("catalog."))
+            .Select(e => e.Action + ":" + e.Detail).ToListAsync(Api.Ct);
+        Assert.Equal([$"{AuditActions.CatalogSelfApprovalUpdate}:allow_self_approval=true"], events);
+    }
+
+    [Fact]
     public async Task Approvers_can_be_granted_and_are_reported_as_such()
     {
         var catalog = await Seed.CatalogAsync(fixture);
@@ -211,6 +290,18 @@ public sealed class ApprovalTests(PostgresFixture fixture) : IClassFixture<Postg
     private static async Task<HttpResponseMessage> DecideAsync(HttpClient client, string assetPath, string decision, int? revision, string? comment = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, Url($"{assetPath}/review")) { Content = JsonContent.Create(new { decision, comment }) };
+        if (revision is { } value)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", $"\"{value}\"");
+        }
+
+        request.Headers.Add("X-CSRF-TOKEN", await Api.CsrfAsync(client));
+        return await client.SendAsync(request, Api.Ct);
+    }
+
+    private static async Task<HttpResponseMessage> ResubmitAsync(HttpClient client, string assetPath, int? revision)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url($"{assetPath}/review/submit"));
         if (revision is { } value)
         {
             request.Headers.TryAddWithoutValidation("If-Match", $"\"{value}\"");

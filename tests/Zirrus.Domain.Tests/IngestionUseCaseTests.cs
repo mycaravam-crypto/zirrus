@@ -294,7 +294,7 @@ public sealed class IngestionUseCaseTests
 
         public bool Exists { get; set; }
 
-        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval)>> ListAsync(Guid organizationId, string? subject, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval, bool AllowSelfApproval)>> ListAsync(Guid organizationId, string? subject, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<CatalogRole?> FindRoleAsync(Guid organizationId, Guid catalogId, string subject, CancellationToken cancellationToken) =>
@@ -318,7 +318,7 @@ public sealed class IngestionUseCaseTests
 
         public Task SaveChangesAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task<int> SaveApprovalSettingAsync(Catalog catalog, DateTimeOffset now, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<int> SaveApprovalSettingAsync(Catalog catalog, bool requirementChanged, DateTimeOffset now, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class Store : IIngestionStore, IMetadataExtractor

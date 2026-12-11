@@ -10,7 +10,7 @@ namespace Zirrus.Infrastructure.Persistence;
 internal sealed class CatalogReader(ZirrusDbContext db) : ICatalogReader
 {
     /// <inheritdoc />
-    public async Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval)>> ListAsync(
+    public async Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval, bool AllowSelfApproval)>> ListAsync(
         Guid organizationId, string? subject, CancellationToken cancellationToken)
     {
         if (subject is null)
@@ -18,9 +18,9 @@ internal sealed class CatalogReader(ZirrusDbContext db) : ICatalogReader
             var all = await db.Catalogs.AsNoTracking()
                 .Where(c => c.OrganizationId == organizationId)
                 .OrderBy(c => c.Name)
-                .Select(c => new { c.Id, c.Name, c.CreatedAt, c.RequiresApproval })
+                .Select(c => new { c.Id, c.Name, c.CreatedAt, c.RequiresApproval, c.AllowSelfApproval })
                 .ToListAsync(cancellationToken);
-            return all.Select(c => (c.Id, c.Name, c.CreatedAt, (CatalogRole?)null, c.RequiresApproval)).ToList();
+            return all.Select(c => (c.Id, c.Name, c.CreatedAt, (CatalogRole?)null, c.RequiresApproval, c.AllowSelfApproval)).ToList();
         }
 
         // Permission scope is applied in the query itself, before ordering and materialization.
@@ -30,9 +30,9 @@ internal sealed class CatalogReader(ZirrusDbContext db) : ICatalogReader
                     on new { c.OrganizationId, CatalogId = c.Id } equals new { m.OrganizationId, m.CatalogId }
                 where c.OrganizationId == organizationId && m.Subject == subject
                 orderby c.Name
-                select new { c.Id, c.Name, c.CreatedAt, m.Role, c.RequiresApproval })
+                select new { c.Id, c.Name, c.CreatedAt, m.Role, c.RequiresApproval, c.AllowSelfApproval })
             .ToListAsync(cancellationToken);
-        return granted.Select(c => (c.Id, c.Name, c.CreatedAt, (CatalogRole?)c.Role, c.RequiresApproval)).ToList();
+        return granted.Select(c => (c.Id, c.Name, c.CreatedAt, (CatalogRole?)c.Role, c.RequiresApproval, c.AllowSelfApproval)).ToList();
     }
 
     /// <inheritdoc />
@@ -80,7 +80,7 @@ internal sealed class CatalogStore(ZirrusDbContext db) : ICatalogStore
     public Task SaveChangesAsync(CancellationToken cancellationToken) => db.SaveChangesAsync(cancellationToken);
 
     /// <inheritdoc />
-    public async Task<int> SaveApprovalSettingAsync(Catalog catalog, DateTimeOffset now, CancellationToken cancellationToken)
+    public async Task<int> SaveApprovalSettingAsync(Catalog catalog, bool requirementChanged, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -88,7 +88,7 @@ internal sealed class CatalogStore(ZirrusDbContext db) : ICatalogStore
         // Writes the setting and the staged audit entry first; the catalog row stays locked until commit.
         await db.SaveChangesAsync(cancellationToken);
         var published = 0;
-        if (!catalog.RequiresApproval)
+        if (requirementChanged && !catalog.RequiresApproval)
         {
             // Every held asset is published by the system, with a revision bump (open review decisions then
             // fail their If-Match) and one history entry each.

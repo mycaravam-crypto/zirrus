@@ -11,11 +11,11 @@ Single organization MVP, catalog-scoped membership; organization ID retained for
 
 | Action | Admin | Approver (granted catalog) | Editor (granted catalog) | Viewer (granted catalog) |
 |---|---|---|---|---|
-| Manage catalogs/categories/role assignments, approval setting | Yes | No | No | No |
+| Manage catalogs/categories/role assignments, approval and self-approval settings | Yes | No | No | No |
 | Read published asset (active; approved or not under review), preview, search, rate | Yes | Yes | Yes | Yes |
 | Read assets held for review, review history and queue | Yes | Yes | Yes | No |
-| Upload/edit/assign categories/delete/retry | Yes | Yes | Yes | No |
-| Approve/reject/revoke/reopen (never one's own upload for approve) | Yes | Yes | No | No |
+| Upload/edit/assign categories/delete/retry, resubmit after changes were requested | Yes | Yes | Yes | No |
+| Approve/reject/request changes/revoke/reopen (approving one's own upload only where the catalog allows self-approval) | Yes | Yes | No | No |
 | Read audit | Yes | No | No | No |
 
 All ungranted catalogs are denied except for the organization administrator. Test direct ID, search/counts, download/range and rendition access, for other catalogs and for assets held for review; use scoped database queries and composite keys. Never disclose existence through errors or timing where practical.

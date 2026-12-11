@@ -71,6 +71,7 @@ public sealed class ZirrusDbContext(DbContextOptions<ZirrusDbContext> options) :
             e.Property(c => c.Name).HasColumnName("name").HasMaxLength(Catalog.MaxNameLength);
             e.Property(c => c.CreatedAt).HasColumnName("created_at");
             e.Property(c => c.RequiresApproval).HasColumnName("requires_approval");
+            e.Property(c => c.AllowSelfApproval).HasColumnName("allow_self_approval");
             e.HasIndex(c => new { c.OrganizationId, c.Name }).IsUnique();
 
             // Composite alternate key: memberships, assets and categories reference (organization_id, id),

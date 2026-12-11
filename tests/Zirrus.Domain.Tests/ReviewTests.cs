@@ -28,6 +28,8 @@ public sealed class ReviewTests
     [InlineData(ReviewStatus.Approved, ReviewDecision.Revoke, ReviewStatus.Pending)]
     [InlineData(ReviewStatus.NotRequired, ReviewDecision.Revoke, ReviewStatus.Pending)]
     [InlineData(ReviewStatus.Rejected, ReviewDecision.Reopen, ReviewStatus.Pending)]
+    [InlineData(ReviewStatus.Pending, ReviewDecision.RequestChanges, ReviewStatus.ChangesRequested)]
+    [InlineData(ReviewStatus.ChangesRequested, ReviewDecision.Resubmit, ReviewStatus.Pending)]
     public void Allowed_decisions_change_the_status_bump_the_revision_and_record_history(ReviewStatus from, ReviewDecision decision, ReviewStatus to)
     {
         var asset = InStatus(from);
@@ -46,6 +48,11 @@ public sealed class ReviewTests
     [InlineData(ReviewStatus.Pending, ReviewDecision.Revoke)]
     [InlineData(ReviewStatus.Pending, ReviewDecision.Reopen)]
     [InlineData(ReviewStatus.Approved, ReviewDecision.Reopen)]
+    [InlineData(ReviewStatus.Approved, ReviewDecision.RequestChanges)]
+    [InlineData(ReviewStatus.ChangesRequested, ReviewDecision.RequestChanges)]
+    [InlineData(ReviewStatus.ChangesRequested, ReviewDecision.Approve)]
+    [InlineData(ReviewStatus.Pending, ReviewDecision.Resubmit)]
+    [InlineData(ReviewStatus.Rejected, ReviewDecision.Resubmit)]
     public void Other_decisions_are_refused_and_change_nothing(ReviewStatus from, ReviewDecision decision)
     {
         var asset = InStatus(from);
@@ -57,9 +64,10 @@ public sealed class ReviewTests
     [Theory]
     [InlineData(ReviewDecision.Reject, null)]
     [InlineData(ReviewDecision.Revoke, "   ")]
-    public void Reject_and_revoke_need_a_comment(ReviewDecision decision, string? comment)
+    [InlineData(ReviewDecision.RequestChanges, null)]
+    public void Reject_revoke_and_request_changes_need_a_comment(ReviewDecision decision, string? comment)
     {
-        var asset = InStatus(decision == ReviewDecision.Reject ? ReviewStatus.Pending : ReviewStatus.Approved);
+        var asset = InStatus(decision == ReviewDecision.Revoke ? ReviewStatus.Approved : ReviewStatus.Pending);
         Assert.Throws<ArgumentException>(() => asset.Decide(decision, "rita", comment, asset.Revision, Now));
     }
 
@@ -96,7 +104,19 @@ public sealed class ReviewTests
         Assert.True(_catalog.SetRequiresApproval(true));
         Assert.False(_catalog.SetRequiresApproval(true));
         Assert.True(_catalog.RequiresApproval);
+        Assert.False(_catalog.AllowSelfApproval); // the four-eyes rule is the default
+        Assert.True(_catalog.SetAllowSelfApproval(true));
+        Assert.False(_catalog.SetAllowSelfApproval(true));
     }
+
+    [Theory]
+    [InlineData(ReviewDecision.Approve, true)]
+    [InlineData(ReviewDecision.RequestChanges, true)]
+    [InlineData(ReviewDecision.Reopen, true)]
+    [InlineData(ReviewDecision.Resubmit, false)]
+    [InlineData(ReviewDecision.ApprovalDisabled, false)]
+    public void Only_resubmitting_is_left_to_editors(ReviewDecision decision, bool approver) =>
+        Assert.Equal(approver, AssetReviewRules.IsApproverDecision(decision));
 
     private Asset Processing()
     {
@@ -117,6 +137,9 @@ public sealed class ReviewTests
                 break;
             case ReviewStatus.Rejected:
                 asset.Decide(ReviewDecision.Reject, "rita", "no", asset.Revision, Now);
+                break;
+            case ReviewStatus.ChangesRequested:
+                asset.Decide(ReviewDecision.RequestChanges, "rita", "crop", asset.Revision, Now);
                 break;
         }
 

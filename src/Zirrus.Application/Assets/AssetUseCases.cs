@@ -110,6 +110,7 @@ public static class ReviewStatusNames
     public static string Of(ReviewDecision decision) => decision switch
     {
         ReviewDecision.ApprovalDisabled => "approval-disabled",
+        ReviewDecision.RequestChanges => "request-changes",
         _ => decision.ToString().ToLowerInvariant(),
     };
 }

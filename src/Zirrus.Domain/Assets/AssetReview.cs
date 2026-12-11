@@ -12,7 +12,7 @@ public enum ReviewStatus
     /// <summary>Approved; published.</summary>
     Approved = 2,
 
-    /// <summary>An approver asked the editors for changes (phase 3); hidden from viewers.</summary>
+    /// <summary>An approver asked the editors for changes; hidden from viewers until resubmitted and approved.</summary>
     ChangesRequested = 3,
 
     /// <summary>Rejected by an approver; hidden from viewers.</summary>
@@ -36,6 +36,12 @@ public enum ReviewDecision
 
     /// <summary>Pending → Approved because the catalog stopped requiring approval; recorded by the system.</summary>
     ApprovalDisabled = 4,
+
+    /// <summary>Pending → ChangesRequested; needs a comment.</summary>
+    RequestChanges = 5,
+
+    /// <summary>ChangesRequested → Pending, by an editor after making the changes.</summary>
+    Resubmit = 6,
 }
 
 /// <summary>A decision that is not allowed from the asset's current review status.</summary>
@@ -149,6 +155,8 @@ public static class AssetReviewRules
         (ReviewDecision.Reject, ReviewStatus.Pending) => ReviewStatus.Rejected,
         (ReviewDecision.Revoke, ReviewStatus.Approved or ReviewStatus.NotRequired) => ReviewStatus.Pending,
         (ReviewDecision.Reopen, ReviewStatus.Rejected) => ReviewStatus.Pending,
+        (ReviewDecision.RequestChanges, ReviewStatus.Pending) => ReviewStatus.ChangesRequested,
+        (ReviewDecision.Resubmit, ReviewStatus.ChangesRequested) => ReviewStatus.Pending,
         (ReviewDecision.ApprovalDisabled, ReviewStatus.Pending or ReviewStatus.ChangesRequested) => ReviewStatus.Approved,
         _ => null,
     };
@@ -156,5 +164,11 @@ public static class AssetReviewRules
     /// <summary>True when the decision must carry a comment.</summary>
     /// <param name="decision">Decision.</param>
     /// <returns>Whether a comment is required.</returns>
-    public static bool RequiresComment(ReviewDecision decision) => decision is ReviewDecision.Reject or ReviewDecision.Revoke;
+    public static bool RequiresComment(ReviewDecision decision) => decision is ReviewDecision.Reject or ReviewDecision.Revoke or ReviewDecision.RequestChanges;
+
+    /// <summary>True when the decision is an approver's; the others are an editor's (resubmit) or the system's.</summary>
+    /// <param name="decision">Decision.</param>
+    /// <returns>Whether the approver role is required.</returns>
+    public static bool IsApproverDecision(ReviewDecision decision) =>
+        decision is ReviewDecision.Approve or ReviewDecision.Reject or ReviewDecision.Revoke or ReviewDecision.Reopen or ReviewDecision.RequestChanges;
 }

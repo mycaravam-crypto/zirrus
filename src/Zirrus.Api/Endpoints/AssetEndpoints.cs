@@ -167,16 +167,38 @@ internal static class AssetEndpoints
 
                 if (!TryParseDecision(body.Decision, out var decision))
                 {
-                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "decision must be 'approve', 'reject', 'revoke' or 'reopen'.");
+                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "decision must be 'approve', 'reject', 'request-changes', 'revoke' or 'reopen'.");
                 }
 
                 return ToHttp(await review.DecideAsync(catalogId, assetId, decision, body.Comment, revision, cancellationToken), http);
             })
             .WithName("ReviewAsset")
-            .WithSummary("Approve, reject, revoke or reopen an asset (approvers and administrators)")
-            .WithDescription("approve: pending → approved; reject: pending → rejected; revoke: approved or not-required → pending; reopen: rejected → pending. Reject and revoke need a comment. Nobody may approve an asset they uploaded. Send the ETag from GET in If-Match; a stale ETag returns 412.")
+            .WithSummary("Approve, reject, request changes, revoke or reopen an asset (approvers and administrators)")
+            .WithDescription("approve: pending → approved; reject: pending → rejected; request-changes: pending → changes-requested; revoke: approved or not-required → pending; reopen: rejected → pending. Reject, request-changes and revoke need a comment. Unless the catalog allows self-approval, nobody may approve an asset they uploaded. Send the ETag from GET in If-Match; a stale ETag returns 412.")
             .Produces<AssetDetails>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status428PreconditionRequired);
+
+        // Editors resubmit an asset after an approver requested changes.
+        assets.MapPost("/{assetId:guid}/review/submit", async (Guid catalogId, Guid assetId, [FromHeader(Name = "If-Match")] string? ifMatch,
+                ReviewAsset review, HttpContext http, CancellationToken cancellationToken) =>
+            {
+                if (!TryParseRevision(ifMatch, out var revision))
+                {
+                    return Results.Problem(statusCode: StatusCodes.Status428PreconditionRequired,
+                        title: "If-Match with the asset's ETag is required.");
+                }
+
+                return ToHttp(await review.DecideAsync(catalogId, assetId, ReviewDecision.Resubmit, null, revision, cancellationToken), http);
+            })
+            .WithName("ResubmitAsset")
+            .WithSummary("Resubmit an asset for review after changes were requested (editors)")
+            .WithDescription("changes-requested → pending. Send the ETag from GET in If-Match; a stale ETag returns 412.")
+            .Produces<AssetDetails>()
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -426,7 +448,7 @@ internal static class AssetEndpoints
     /// <returns>Whether the value was recognized.</returns>
     private static bool TryParseDecision(string? value, out ReviewDecision decision)
     {
-        foreach (var candidate in new[] { ReviewDecision.Approve, ReviewDecision.Reject, ReviewDecision.Revoke, ReviewDecision.Reopen })
+        foreach (var candidate in new[] { ReviewDecision.Approve, ReviewDecision.Reject, ReviewDecision.RequestChanges, ReviewDecision.Revoke, ReviewDecision.Reopen })
         {
             if (ReviewStatusNames.Of(candidate) == value)
             {
@@ -488,6 +510,6 @@ internal static class AssetEndpoints
 internal sealed record RatingRequest(int Stars);
 
 /// <summary>Body of <c>POST …/review</c>.</summary>
-/// <param name="Decision"><c>approve</c>, <c>reject</c>, <c>revoke</c> or <c>reopen</c>.</param>
-/// <param name="Comment">Reviewer's comment; required to reject or revoke, at most 1000 characters.</param>
+/// <param name="Decision"><c>approve</c>, <c>reject</c>, <c>request-changes</c>, <c>revoke</c> or <c>reopen</c>.</param>
+/// <param name="Comment">Reviewer's comment; required to reject, request changes or revoke, at most 1000 characters.</param>
 internal sealed record ReviewRequest(string Decision, string? Comment = null);

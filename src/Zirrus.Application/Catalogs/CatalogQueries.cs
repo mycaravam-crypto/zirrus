@@ -9,7 +9,8 @@ namespace Zirrus.Application.Catalogs;
 /// <param name="CreatedAt">Creation time (UTC).</param>
 /// <param name="Access">The caller's access: <c>admin</c>, <c>approver</c>, <c>editor</c> or <c>viewer</c>.</param>
 /// <param name="RequiresApproval">New assets wait for an approver before viewers see them (ADR 0013).</param>
-public sealed record CatalogSummary(Guid Id, string Name, DateTimeOffset CreatedAt, string Access, bool RequiresApproval = false);
+/// <param name="AllowSelfApproval">Uploaders may approve their own assets (ADR 0013).</param>
+public sealed record CatalogSummary(Guid Id, string Name, DateTimeOffset CreatedAt, string Access, bool RequiresApproval = false, bool AllowSelfApproval = false);
 
 /// <summary>Port for reading catalogs and memberships; implemented by the infrastructure layer.</summary>
 public interface ICatalogReader
@@ -19,7 +20,7 @@ public interface ICatalogReader
     /// <param name="subject">Only catalogs this subject is a member of; null lists all catalogs.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     /// <returns>Catalogs with the subject's role, or null role when listing all.</returns>
-    Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval)>> ListAsync(
+    Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval, bool AllowSelfApproval)>> ListAsync(
         Guid organizationId, string? subject, CancellationToken cancellationToken);
 
     /// <summary>Gets the subject's role in a catalog of the organization.</summary>
@@ -58,7 +59,7 @@ public sealed class ListCatalogs(ICatalogReader reader, ICurrentUserAccessor use
         }
 
         var rows = await reader.ListAsync(organization.Id, user.IsOrganizationAdmin ? null : user.Subject, cancellationToken);
-        return rows.Select(r => new CatalogSummary(r.Id, r.Name, r.CreatedAt, AccessName(user, r.Role), r.RequiresApproval)).ToList();
+        return rows.Select(r => new CatalogSummary(r.Id, r.Name, r.CreatedAt, AccessName(user, r.Role), r.RequiresApproval, r.AllowSelfApproval)).ToList();
     }
 
     private static string AccessName(CurrentUser user, CatalogRole? role) =>

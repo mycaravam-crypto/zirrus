@@ -941,7 +941,7 @@
           "Catalogs"
         ],
         "summary": "Change catalog settings (organization administrators only)",
-        "description": "requiresApproval: newly activated assets wait for an approver before viewers see them. Turning it off approves every held asset and reports how many were published.",
+        "description": "requiresApproval: newly activated assets wait for an approver before viewers see them; turning it off approves every held asset and reports how many were published. allowSelfApproval: uploaders may approve their own assets (off by default). Omitted fields are unchanged.",
         "operationId": "UpdateCatalog",
         "parameters": [
           {
@@ -1862,8 +1862,8 @@
         "tags": [
           "Assets"
         ],
-        "summary": "Approve, reject, revoke or reopen an asset (approvers and administrators)",
-        "description": "approve: pending → approved; reject: pending → rejected; revoke: approved or not-required → pending; reopen: rejected → pending. Reject and revoke need a comment. Nobody may approve an asset they uploaded. Send the ETag from GET in If-Match; a stale ETag returns 412.",
+        "summary": "Approve, reject, request changes, revoke or reopen an asset (approvers and administrators)",
+        "description": "approve: pending → approved; reject: pending → rejected; request-changes: pending → changes-requested; revoke: approved or not-required → pending; reopen: rejected → pending. Reject, request-changes and revoke need a comment. Unless the catalog allows self-approval, nobody may approve an asset they uploaded. Send the ETag from GET in If-Match; a stale ETag returns 412.",
         "operationId": "ReviewAsset",
         "parameters": [
           {
@@ -1919,6 +1919,105 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/review/submit": {
+      "post": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Resubmit an asset for review after changes were requested (editors)",
+        "description": "changes-requested → pending. Send the ETag from GET in If-Match; a stale ETag returns 412.",
+        "operationId": "ResubmitAsset",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetails"
                 }
               }
             }
@@ -2505,6 +2604,7 @@
       "CatalogApprovalSettings": {
         "required": [
           "requiresApproval",
+          "allowSelfApproval",
           "publishedAssets"
         ],
         "type": "object",
@@ -2512,6 +2612,10 @@
           "requiresApproval": {
             "type": "boolean",
             "description": "New assets wait for an approver."
+          },
+          "allowSelfApproval": {
+            "type": "boolean",
+            "description": "Uploaders may approve their own assets."
           },
           "publishedAssets": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
@@ -2579,6 +2683,11 @@
           "requiresApproval": {
             "type": "boolean",
             "description": "New assets wait for an approver before viewers see them (ADR 0013).",
+            "default": false
+          },
+          "allowSelfApproval": {
+            "type": "boolean",
+            "description": "Uploaders may approve their own assets (ADR 0013).",
             "default": false
           }
         },
@@ -2934,14 +3043,14 @@
         "properties": {
           "decision": {
             "type": "string",
-            "description": "`approve`, `reject`, `revoke` or `reopen`."
+            "description": "`approve`, `reject`, `request-changes`, `revoke` or `reopen`."
           },
           "comment": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Reviewer's comment; required to reject or revoke, at most 1000 characters."
+            "description": "Reviewer's comment; required to reject, request changes or revoke, at most 1000 characters."
           }
         },
         "description": "Body of `POST …/review`."
@@ -2986,9 +3095,6 @@
         "description": "Request to grant or change a catalog role."
       },
       "UpdateCatalogRequest": {
-        "required": [
-          "requiresApproval"
-        ],
         "type": "object",
         "properties": {
           "requiresApproval": {
@@ -2997,6 +3103,13 @@
               "boolean"
             ],
             "description": "New assets wait for an approver (ADR 0013); null leaves it unchanged."
+          },
+          "allowSelfApproval": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "Uploaders may approve their own assets; null leaves it unchanged."
           }
         },
         "description": "Request to change catalog settings."

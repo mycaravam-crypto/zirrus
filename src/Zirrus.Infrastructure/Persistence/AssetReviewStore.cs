@@ -9,6 +9,10 @@ namespace Zirrus.Infrastructure.Persistence;
 internal sealed class AssetReviewStore(ZirrusDbContext db) : IAssetReviewStore
 {
     /// <inheritdoc />
+    public Task<bool> AllowsSelfApprovalAsync(Guid catalogId, CancellationToken cancellationToken) =>
+        db.Catalogs.AsNoTracking().Where(c => c.Id == catalogId).Select(c => c.AllowSelfApproval).SingleOrDefaultAsync(cancellationToken);
+
+    /// <inheritdoc />
     public void Add(AssetReview review) => db.AssetReviews.Add(review);
 
     /// <inheritdoc />

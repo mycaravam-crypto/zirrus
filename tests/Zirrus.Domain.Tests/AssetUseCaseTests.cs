@@ -288,6 +288,35 @@ public sealed class AssetUseCaseTests
     }
 
     [Fact]
+    public async Task Self_approval_is_allowed_only_when_the_catalog_allows_it()
+    {
+        var own = Asset.Start(_press, "own.jpg", "image/jpeg", "rita", Now);
+        own.MarkStored(Sha, 3, Now);
+        own.BeginProcessing(Now);
+        own.Activate(Now, requiresApproval: true);
+        _assets.Items.Add(own);
+        _reviews.AllowSelfApproval = true;
+        Assert.Equal(OperationStatus.Ok, (await Review("rita").DecideAsync(_press.Id, own.Id, ReviewDecision.Approve, null, own.Revision, Ct)).Status);
+        Assert.Equal(ReviewStatus.Approved, own.ReviewStatus);
+    }
+
+    [Fact]
+    public async Task Approvers_request_changes_and_editors_resubmit()
+    {
+        _assets.Items.Add(_held);
+        Assert.Equal(OperationStatus.Forbidden, (await Review("erin").DecideAsync(_press.Id, _held.Id, ReviewDecision.RequestChanges, "crop", _held.Revision, Ct)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await Review("rita").DecideAsync(_press.Id, _held.Id, ReviewDecision.RequestChanges, null, _held.Revision, Ct)).Status);
+        var asked = await Review("rita").DecideAsync(_press.Id, _held.Id, ReviewDecision.RequestChanges, "crop the logo", _held.Revision, Ct);
+        Assert.Equal("changes-requested", asked.Value!.ReviewStatus);
+        Assert.Empty((await Review("rita").QueueAsync(_press.Id, null, null, Ct)).Value!.Items); // back with the editors
+
+        Assert.Equal(OperationStatus.NotFound, (await Review("victor").DecideAsync(_press.Id, _held.Id, ReviewDecision.Resubmit, null, _held.Revision, Ct)).Status);
+        var resubmitted = await Review("erin").DecideAsync(_press.Id, _held.Id, ReviewDecision.Resubmit, null, _held.Revision, Ct);
+        Assert.Equal((OperationStatus.Ok, "pending"), (resubmitted.Status, resubmitted.Value!.ReviewStatus));
+        Assert.Equal([AuditActions.ReviewRequestChanges, AuditActions.ReviewResubmit], _audit.Entries.Select(e => e.Action));
+    }
+
+    [Fact]
     public async Task Decision_errors_map_to_precondition_conflict_and_invalid()
     {
         _assets.Items.Add(_held);
@@ -480,7 +509,11 @@ public sealed class AssetUseCaseTests
     {
         public List<AssetReview> Added { get; } = [];
 
+        public bool AllowSelfApproval { get; set; }
+
         public void Add(AssetReview review) => Added.Add(review);
+
+        public Task<bool> AllowsSelfApprovalAsync(Guid catalogId, CancellationToken cancellationToken) => Task.FromResult(AllowSelfApproval);
 
         public Task<IReadOnlyList<AssetReview>> ListAsync(Guid assetId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<AssetReview>>(Added.Where(r => r.AssetId == assetId).Reverse().ToList());
@@ -524,7 +557,7 @@ public sealed class AssetUseCaseTests
 
         public Dictionary<(string, Guid), CatalogRole> Grants { get; } = [];
 
-        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval)>> ListAsync(Guid organizationId, string? subject, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval, bool AllowSelfApproval)>> ListAsync(Guid organizationId, string? subject, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<CatalogRole?> FindRoleAsync(Guid organizationId, Guid catalogId, string subject, CancellationToken cancellationToken) =>

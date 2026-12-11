@@ -93,15 +93,18 @@ Star widget in the details panel (keyboard operable, WCAG 2.2 AA per Q6), averag
 Decided by the repository owner on 2026-12-11:
 - Ratings from users who lose catalog access still count.
 - No notifications for now; approvers use the review queue.
-
-## Open questions
-- Self-approval is blocked by default for everyone, administrators included, as proposed. Phase 3 adds the per-catalog `AllowSelfApproval` setting; confirm whether the default should stay blocked.
+- Self-approval stays blocked by default for everyone, administrators included; an administrator can allow it per catalog with `AllowSelfApproval` (phase 3).
 
 ## Status
-Proposed. On 2026-12-11 the repository owner asked for this ADR and for implementation to begin; phase 1 (ratings) and phase 2 (approval core) are implemented on that instruction. Acceptance follows the process in the [ADR index](README.md).
+Proposed. On 2026-12-11 the repository owner asked for this ADR and for implementation to begin; phase 1 (ratings), phase 2 (approval core) and the phase 3 backend (request-changes and resubmit, self-approval setting) are implemented on that instruction; the phase 3 review queue UI is in progress. Acceptance follows the process in the [ADR index](README.md).
 
 ### Phase 2 implementation notes
 - API names of review statuses are kebab-case: `not-required`, `pending`, `approved`, `changes-requested`, `rejected`. `changes-requested` exists in the schema but no phase 2 decision produces it (phase 3).
 - Editors and approvers can preview and download assets held for review; viewers get 404 on every route (details, content, renditions, rating, history).
 - The four-eyes rule is always on in phase 2; `AllowSelfApproval` arrives with phase 3. It applies to administrators too.
 - Known window: activation reads the catalog setting before its commit. If an administrator turns approval off in that moment, the asset stays pending in a catalog that no longer requires approval. It is listed in the review queue and approvers or administrators can approve it; no trigger or lock was added for this rare case.
+
+### Phase 3 implementation notes
+- `request-changes` (approver, comment required) moves a pending asset to `changes-requested`, which leaves the review queue and stays hidden from viewers. An editor resubmits with `POST …/review/submit` and If-Match; the asset returns to `pending` and to the queue. Both are recorded in the history (`request-changes`, `resubmit`) and audited (`asset.review_request_changes`, `asset.review_resubmit`).
+- `PATCH /catalogs/{id}` takes `requiresApproval` and `allowSelfApproval`, each optional; at least one is required. Each change has its own audit entry (`catalog.approval_update`, `catalog.self_approval_update`). Only turning `requiresApproval` off publishes held assets; changing self-approval alone publishes nothing.
+- `allowSelfApproval` is off by default and appears in the catalog list. When on, the uploader may approve their own asset; every other rule (approver role, If-Match, history, audit) is unchanged.

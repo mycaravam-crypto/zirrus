@@ -45,21 +45,23 @@ public interface ICatalogStore
     Task SaveChangesAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Commits a changed approval setting with the staged audit entry. When the catalog no longer requires
-    /// approval, every held (pending or changes-requested) asset is approved by the system in the same
-    /// transaction, with a history entry each (ADR 0013).
+    /// Commits changed approval settings with the staged audit entries. When the approval requirement was
+    /// just turned off, every held (pending or changes-requested) asset is approved by the system in the
+    /// same transaction, with a history entry each (ADR 0013).
     /// </summary>
-    /// <param name="catalog">Tracked catalog with its new setting.</param>
+    /// <param name="catalog">Tracked catalog with its new settings.</param>
+    /// <param name="requirementChanged">The approval requirement changed in this request.</param>
     /// <param name="now">Current time.</param>
     /// <param name="cancellationToken">Cancels the save.</param>
     /// <returns>Number of assets published by the change.</returns>
-    Task<int> SaveApprovalSettingAsync(Catalog catalog, DateTimeOffset now, CancellationToken cancellationToken);
+    Task<int> SaveApprovalSettingAsync(Catalog catalog, bool requirementChanged, DateTimeOffset now, CancellationToken cancellationToken);
 }
 
 /// <summary>A catalog's approval settings after a change.</summary>
 /// <param name="RequiresApproval">New assets wait for an approver.</param>
+/// <param name="AllowSelfApproval">Uploaders may approve their own assets.</param>
 /// <param name="PublishedAssets">Held assets published because approval was turned off.</param>
-public sealed record CatalogApprovalSettings(bool RequiresApproval, int PublishedAssets);
+public sealed record CatalogApprovalSettings(bool RequiresApproval, bool AllowSelfApproval, int PublishedAssets);
 
 /// <summary>A catalog member as returned to administrators.</summary>
 /// <param name="Subject">Identity-provider subject.</param>
@@ -176,14 +178,16 @@ public sealed class CatalogAdministration(ICatalogStore store, ICurrentUserAcces
     }
 
     /// <summary>
-    /// Turns a catalog's approval requirement on or off (ADR 0013). Organization administrators only.
-    /// Turning it on leaves existing assets published; turning it off publishes every held asset.
+    /// Changes a catalog's approval settings (ADR 0013). Organization administrators only. Turning approval
+    /// on leaves existing assets published; turning it off publishes every held asset. Self-approval lets
+    /// uploaders approve their own assets.
     /// </summary>
     /// <param name="catalogId">Catalog.</param>
-    /// <param name="requiresApproval">New setting.</param>
+    /// <param name="requiresApproval">New approval requirement, or null to keep it.</param>
+    /// <param name="allowSelfApproval">New self-approval setting, or null to keep it.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The settings, or Forbidden or NotFound.</returns>
-    public async Task<OperationResult<CatalogApprovalSettings>> SetApprovalAsync(Guid catalogId, bool requiresApproval, CancellationToken cancellationToken)
+    public async Task<OperationResult<CatalogApprovalSettings>> SetApprovalAsync(Guid catalogId, bool? requiresApproval, bool? allowSelfApproval, CancellationToken cancellationToken)
     {
         if (users.User is not { IsOrganizationAdmin: true })
         {
@@ -196,15 +200,27 @@ public sealed class CatalogAdministration(ICatalogStore store, ICurrentUserAcces
             return OperationResult.Fail<CatalogApprovalSettings>(OperationStatus.NotFound, "Catalog not found.");
         }
 
-        if (!catalog.SetRequiresApproval(requiresApproval))
+        var requirementChanged = requiresApproval is { } required && catalog.SetRequiresApproval(required);
+        var selfApprovalChanged = allowSelfApproval is { } allowed && catalog.SetAllowSelfApproval(allowed);
+        if (!requirementChanged && !selfApprovalChanged)
         {
-            return OperationResult.Ok(new CatalogApprovalSettings(requiresApproval, 0));
+            return OperationResult.Ok(new CatalogApprovalSettings(catalog.RequiresApproval, catalog.AllowSelfApproval, 0));
         }
 
-        audit.Record(new AuditEntry(AuditActions.CatalogApprovalUpdate, users.User.Subject, organization.Id, catalog.Id,
-            Detail: $"requires_approval={(requiresApproval ? "true" : "false")}"));
-        var published = await store.SaveApprovalSettingAsync(catalog, time.GetUtcNow(), cancellationToken);
-        return OperationResult.Ok(new CatalogApprovalSettings(requiresApproval, published));
+        if (requirementChanged)
+        {
+            audit.Record(new AuditEntry(AuditActions.CatalogApprovalUpdate, users.User.Subject, organization.Id, catalog.Id,
+                Detail: $"requires_approval={(catalog.RequiresApproval ? "true" : "false")}"));
+        }
+
+        if (selfApprovalChanged)
+        {
+            audit.Record(new AuditEntry(AuditActions.CatalogSelfApprovalUpdate, users.User.Subject, organization.Id, catalog.Id,
+                Detail: $"allow_self_approval={(catalog.AllowSelfApproval ? "true" : "false")}"));
+        }
+
+        var published = await store.SaveApprovalSettingAsync(catalog, requirementChanged, time.GetUtcNow(), cancellationToken);
+        return OperationResult.Ok(new CatalogApprovalSettings(catalog.RequiresApproval, catalog.AllowSelfApproval, published));
     }
 
     private static CatalogMember ToMember(CatalogMembership membership) =>
