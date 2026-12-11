@@ -218,7 +218,9 @@ jobs:
           owner="$(cat deploy/secrets/postgres_password)"
           app="$(cat deploy/secrets/app_db_password)"
           # The journeys above ran as zirrus_app; their actions must be in the audit trail.
-          for action in session.sign_in session.sign_out asset.upload asset.metadata_update category.create category.assign catalog.member_grant; do
+          for action in session.sign_in session.sign_out asset.upload asset.metadata_update category.create category.assign catalog.member_grant \
+              asset.rating_set asset.rating_delete catalog.approval_update catalog.self_approval_update \
+              asset.review_request_changes asset.review_resubmit asset.review_approve; do
             count=$(psql_as zirrus "$owner" "SELECT count(*) FROM audit_events WHERE action = '$action'")
             test "$count" -ge 1 || { echo "::error::no audit event for $action"; exit 1; }
           done
