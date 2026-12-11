@@ -156,8 +156,7 @@ function useAssetPages(client: ZirrusClient, catalogId: string, search: string, 
   const queryClient = useQueryClient();
   const queryKey = [...assetsKey(catalogId), search, categoryId, minRating, sort] as const;
   const fetchPage = async (cursor: string | undefined) => {
-    // minRating and sort are not in the generated client yet (ADR 0013); the cast keeps the typed call.
-    const query = { cursor, q: search || undefined, categoryId: categoryId ?? undefined, ...ratingQuery(minRating, sort) } as { cursor?: string; q?: string; categoryId?: string };
+    const query = { cursor, q: search || undefined, categoryId: categoryId ?? undefined, ...ratingQuery(minRating, sort) };
     const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets", {
       params: { path: { catalogId }, query },
     });
@@ -300,7 +299,7 @@ function AssetResults({
  */
 function TileRating({ asset }: { asset: AssetSummary }) {
   const rating = ratingOf(asset);
-  if (rating === undefined || rating.count === 0 || rating.average === null) return null;
+  if (rating.count === 0 || rating.average === null) return null;
   const average = formatDecimal(rating.average);
   return (
     <span className="asset-card-rating">

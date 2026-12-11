@@ -21,7 +21,7 @@ const json = (status: number, body: unknown) =>
 const me = (name = "Erin") => () => json(200, { subject: "u1", name, isOrganizationAdmin: false });
 const catalogs = (access: string) => () => json(200, [{ id: catalogId, name: "Press photos", createdAt: "2026-11-26T12:00:00Z", access }]);
 const csrf = () => json(200, { token: "t0k3n", formFieldName: "__RequestVerificationToken" });
-const summary = { id: assetId, fileName: "harbour.jpg", mediaType: "image/jpeg", sizeBytes: 2048, state: "active", statusReason: null, createdAt: "2026-11-26T12:00:00Z", updatedAt: "2026-11-26T12:00:00Z" };
+const summary = { id: assetId, fileName: "harbour.jpg", mediaType: "image/jpeg", sizeBytes: 2048, state: "active", statusReason: null, createdAt: "2026-11-26T12:00:00Z", updatedAt: "2026-11-26T12:00:00Z", rating: { count: 0, average: null, mine: null } };
 const details = (overrides: Record<string, unknown> = {}) => ({
   ...summary,
   catalogId,

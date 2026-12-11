@@ -39,8 +39,7 @@ export function CategoryNav({
   const facets = useQuery({
     queryKey: facetsKey(catalogId, search, minRating),
     queryFn: async () => {
-      // minRating is not in the generated client yet (ADR 0013); the cast keeps the typed call.
-      const query = { q: search || undefined, minRating: ratingQuery(minRating).minRating } as { q?: string };
+      const query = { q: search || undefined, minRating: ratingQuery(minRating).minRating };
       const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets/facets", {
         params: { path: { catalogId }, query },
       });

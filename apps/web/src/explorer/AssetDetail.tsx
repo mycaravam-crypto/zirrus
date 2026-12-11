@@ -66,8 +66,6 @@ export function AssetDetail({
     },
   });
 
-  const rating = asset.data === undefined ? undefined : ratingOf(asset.data);
-
   return (
     <Paper component="aside" className="detail" aria-labelledby={headingId} radius="lg" p="lg" shadow="xs">
       {asset.isPending && (
@@ -179,10 +177,10 @@ export function AssetDetail({
               {t("detail.retryFailed", { reason: retry.error.message })}
             </Alert>
           )}
-          {asset.data.state === "active" && rating !== undefined && (
+          {asset.data.state === "active" && (
             <>
               <Divider />
-              <AssetRating client={client} catalogId={catalogId} assetId={assetId} rating={rating} />
+              <AssetRating client={client} catalogId={catalogId} assetId={assetId} rating={ratingOf(asset.data)} />
             </>
           )}
           <Divider />
