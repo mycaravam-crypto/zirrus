@@ -95,7 +95,7 @@ export function AssetRating({ client, catalogId, assetId, rating }: { client: Zi
         {mine !== null && mine !== undefined ? t("rating.mine", { stars: mine }) : t("rating.notRated")} {t("rating.hint")}
       </Text>
       {rate.isError && (
-        <Alert color="red.9" variant="light" icon={<IconAlertCircle />} p="xs">
+        <Alert color="red" variant="light" icon={<IconAlertCircle />} p="xs">
           <Text size="sm">{t("rating.failed", { reason: rate.error.message })}</Text>
         </Alert>
       )}

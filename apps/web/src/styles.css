@@ -451,3 +451,11 @@ body {
   overflow-wrap: anywhere;
   text-align: left;
 }
+
+/*
+ * Alert titles keep the body text color: Mantine's tinted title color is below 4.5:1 on its own light
+ * background for orange and yellow. The icon and background still carry the tone.
+ */
+.mantine-Alert-root[data-variant="light"] .mantine-Alert-title {
+  color: var(--mantine-color-text);
+}
