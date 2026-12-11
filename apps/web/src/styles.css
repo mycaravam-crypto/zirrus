@@ -318,3 +318,61 @@ body {
 :root[data-mantine-color-scheme="dark"] .saved-note {
   color: var(--mantine-color-teal-4);
 }
+
+/* Ratings (ADR 0013). Filled stars use orange-9 (4.3:1 on white) and yellow-4 in dark mode, above the
+   3:1 non-text minimum; filled vs. outlined shape also shows the state without color. */
+.star-group {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 44px targets exceed WCAG 2.2 2.5.8 (24px minimum). */
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mantine-radius-sm);
+  background: transparent;
+  color: var(--mantine-color-gray-7);
+  cursor: pointer;
+}
+
+.star:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.star.filled {
+  color: var(--mantine-color-orange-9);
+}
+
+:root[data-mantine-color-scheme="dark"] .star {
+  color: var(--mantine-color-dark-1);
+}
+
+:root[data-mantine-color-scheme="dark"] .star.filled {
+  color: var(--mantine-color-yellow-4);
+}
+
+.asset-card-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+}
+
+.asset-card-rating svg {
+  color: var(--mantine-color-orange-9);
+}
+
+:root[data-mantine-color-scheme="dark"] .asset-card-rating svg {
+  color: var(--mantine-color-yellow-4);
+}
+
+.search-options > * {
+  min-width: 180px;
+}

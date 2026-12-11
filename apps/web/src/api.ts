@@ -73,3 +73,60 @@ export function formatBytes(bytes: number | string | null | undefined): string {
 
 /** States in which the pipeline is still working; the UI polls while any asset is in one. */
 export const pendingStates = new Set(["uploading", "quarantined", "processing"]);
+
+/** An asset's ratings (ADR 0013): count, average (null when unrated) and the caller's own stars (null in lists). */
+export interface RatingSummary {
+  count: number;
+  average: number | null;
+  mine: number | null;
+}
+
+/** Sort orders of the asset list. */
+export type AssetSort = "newest" | "rating";
+
+/**
+ * The rating summary of an asset from the API, if the server sent one.
+ * The generated client predates ratings, so this reads the field defensively.
+ * @param asset Asset details or list item.
+ * @returns The summary, or undefined for servers without ratings.
+ */
+export function ratingOf(asset: object): RatingSummary | undefined {
+  const rating = (asset as { rating?: unknown }).rating;
+  if (typeof rating !== "object" || rating === null || !("count" in rating)) return undefined;
+  const value = rating as { count: unknown; average?: unknown; mine?: unknown };
+  return {
+    count: Number(value.count),
+    average: value.average === null || value.average === undefined ? null : Number(value.average),
+    mine: typeof value.mine === "number" ? value.mine : null,
+  };
+}
+
+/** Query parameters for the rating filter and sort; defaults are left out of the URL. */
+export function ratingQuery(minRating: number | null, sort: AssetSort = "newest") {
+  return { minRating: minRating ?? undefined, sort: sort === "newest" ? undefined : sort };
+}
+
+/** Calls an endpoint the generated client does not describe yet (same runtime, same middleware). */
+type UntypedCall = (
+  path: string,
+  init: { params: { path: Record<string, string> }; headers: Record<string, string>; body?: unknown },
+) => Promise<{ data?: unknown; error?: unknown; response: Response }>;
+
+/**
+ * Sets (stars 1–5) or removes (null) the caller's rating of an asset.
+ * @param client API client.
+ * @param catalogId Catalog of the asset.
+ * @param assetId Asset to rate.
+ * @param stars New rating, or null to remove it.
+ * @returns The new rating summary.
+ */
+export async function rateAsset(client: ZirrusClient, catalogId: string, assetId: string, stars: number | null): Promise<RatingSummary> {
+  const token = await csrfToken(client);
+  const path = "/api/v1/catalogs/{catalogId}/assets/{assetId}/rating";
+  const init = { params: { path: { catalogId, assetId } }, headers: { "X-CSRF-TOKEN": token } };
+  const { data, error, response } =
+    stars === null ? await (client.DELETE as unknown as UntypedCall)(path, init) : await (client.PUT as unknown as UntypedCall)(path, { ...init, body: { stars } });
+  const summary = data === undefined ? undefined : ratingOf({ rating: data });
+  if (summary === undefined) throw new ApiError(response.status, problemTitle(error, `HTTP ${response.status}`));
+  return summary;
+}

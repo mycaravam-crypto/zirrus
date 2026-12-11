@@ -111,6 +111,24 @@ const en = {
   "typed.unknown": "Fields not in the schema will be removed when you save: {keys}",
   "typed.yes": "Yes",
   "typed.no": "No",
+  "rating.heading": "Rating",
+  "rating.summaryOne": "Average {average} of 5 from 1 rating",
+  "rating.summaryMany": "Average {average} of 5 from {count} ratings",
+  "rating.none": "No ratings yet.",
+  "rating.yours": "Your rating",
+  "rating.star": "Rate {stars} of 5 stars",
+  "rating.mine": "You rated this {stars} of 5.",
+  "rating.notRated": "You have not rated this asset yet.",
+  "rating.hint": "Choose a star; use the arrow keys to change it.",
+  "rating.clear": "Remove my rating",
+  "rating.failed": "Rating was not saved: {reason}",
+  "rating.tile": "Average rating {average} of 5, {count} ratings",
+  "rating.minimum": "Minimum rating",
+  "rating.minAny": "Any rating",
+  "rating.minAtLeast": "At least {stars} of 5",
+  "assets.sort": "Sort by",
+  "assets.sortNewest": "Newest first",
+  "assets.sortRating": "Highest rated",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -226,6 +244,24 @@ const de: Record<MessageKey, string> = {
   "typed.unknown": "Felder, die nicht im Schema stehen, werden beim Speichern entfernt: {keys}",
   "typed.yes": "Ja",
   "typed.no": "Nein",
+  "rating.heading": "Bewertung",
+  "rating.summaryOne": "Durchschnitt {average} von 5 aus 1 Bewertung",
+  "rating.summaryMany": "Durchschnitt {average} von 5 aus {count} Bewertungen",
+  "rating.none": "Noch keine Bewertungen.",
+  "rating.yours": "Ihre Bewertung",
+  "rating.star": "Mit {stars} von 5 Sternen bewerten",
+  "rating.mine": "Sie haben mit {stars} von 5 bewertet.",
+  "rating.notRated": "Sie haben dieses Asset noch nicht bewertet.",
+  "rating.hint": "Wählen Sie einen Stern; mit den Pfeiltasten ändern Sie ihn.",
+  "rating.clear": "Meine Bewertung entfernen",
+  "rating.failed": "Bewertung wurde nicht gespeichert: {reason}",
+  "rating.tile": "Durchschnittliche Bewertung {average} von 5, {count} Bewertungen",
+  "rating.minimum": "Mindestbewertung",
+  "rating.minAny": "Beliebige Bewertung",
+  "rating.minAtLeast": "Mindestens {stars} von 5",
+  "assets.sort": "Sortieren nach",
+  "assets.sortNewest": "Neueste zuerst",
+  "assets.sortRating": "Beste Bewertung zuerst",
 };
 
 const dictionaries = { en, de } as const;
@@ -247,4 +283,9 @@ export function setLanguage(language: Language) {
 export function t(key: MessageKey, values: Record<string, string | number> = {}): string {
   const template: string = dictionaries[current][key];
   return template.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? `{${name}}`));
+}
+
+/** Formats a number with a fixed number of decimals in the UI language (4.3 / 4,3). */
+export function formatDecimal(value: number, digits = 1): string {
+  return new Intl.NumberFormat(current, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 }

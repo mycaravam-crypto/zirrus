@@ -3,7 +3,7 @@ import { IconAlertCircle, IconFolder, IconFolderOpen, IconLayoutGrid } from "@ta
 import { useQuery } from "@tanstack/react-query";
 import type { CatalogSummary, ZirrusClient } from "@zirrus/api-client";
 import { useState } from "react";
-import { ApiError } from "../api";
+import { ApiError, type AssetSort } from "../api";
 import { t, type MessageKey } from "../i18n";
 import { AssetDetail } from "./AssetDetail";
 import { AssetGrid } from "./AssetGrid";
@@ -22,6 +22,8 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
   const [assetId, setAssetId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [minRating, setMinRating] = useState<number | null>(null);
+  const [sort, setSort] = useState<AssetSort>("newest");
   const catalogs = useQuery({
     queryKey: ["catalogs"],
     queryFn: async () => {
@@ -81,6 +83,8 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
                         setAssetId(null);
                         setSearch("");
                         setCategoryId(null);
+                        setMinRating(null);
+                        setSort("newest");
                         onNavigate();
                       }}
                     />
@@ -95,6 +99,7 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
               client={client}
               catalogId={catalog.id}
               search={search}
+              minRating={minRating}
               selected={categoryId}
               onSelect={(id) => {
                 setCategoryId(id);
@@ -139,6 +144,10 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
                   catalogId={catalog.id}
                   search={search}
                   onSearch={setSearch}
+                  minRating={minRating}
+                  onMinRating={setMinRating}
+                  sort={sort}
+                  onSort={setSort}
                   categoryId={categoryId}
                   onClearCategory={() => setCategoryId(null)}
                   selected={assetId}
