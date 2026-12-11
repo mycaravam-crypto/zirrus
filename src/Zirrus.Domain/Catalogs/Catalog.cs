@@ -28,6 +28,26 @@ public sealed class Catalog
     /// <summary>Creation time (UTC).</summary>
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>
+    /// Newly activated assets wait for an approver before viewers see them (ADR 0013). Off by default;
+    /// turning it on leaves existing assets published.
+    /// </summary>
+    public bool RequiresApproval { get; private set; }
+
+    /// <summary>Turns the approval requirement on or off. Turning it off must also publish held assets, in the same transaction.</summary>
+    /// <param name="requiresApproval">New setting.</param>
+    /// <returns>True when the setting changed.</returns>
+    public bool SetRequiresApproval(bool requiresApproval)
+    {
+        if (RequiresApproval == requiresApproval)
+        {
+            return false;
+        }
+
+        RequiresApproval = requiresApproval;
+        return true;
+    }
+
     /// <summary>Creates a catalog after validating its name.</summary>
     /// <param name="organizationId">Owning organization.</param>
     /// <param name="name">Display name; trimmed, 1–200 characters.</param>

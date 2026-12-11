@@ -136,6 +136,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalogs/{catalogId}/review-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List assets waiting for review, longest waiting first (editors)
+         * @description Cursor pagination as for the asset list; limit 1–200, default 50.
+         */
+        get: operations["GetReviewQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/catalogs/{catalogId}/categories/{categoryId}/name": {
         parameters: {
             query?: never;
@@ -193,6 +213,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalogs/{catalogId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change catalog settings (organization administrators only)
+         * @description requiresApproval: newly activated assets wait for an approver before viewers see them. Turning it off approves every held asset and reports how many were published.
+         */
+        patch: operations["UpdateCatalog"];
+        trace?: never;
+    };
     "/api/v1/catalogs/{catalogId}/members/{subject}": {
         parameters: {
             query?: never;
@@ -220,7 +260,7 @@ export interface paths {
         };
         /**
          * List a catalog's assets, newest first or by rating (viewers see active assets only)
-         * @description Cursor pagination: pass nextCursor from the previous page with the same sort; limit 1–200, default 50. Optional q, categoryId, metadata (JSON object containment) and minRating (1–5, average stars) filters; filtered results contain active assets only. sort is newest (default) or rating (highest average first, unrated last).
+         * @description Cursor pagination: pass nextCursor from the previous page with the same sort; limit 1–200, default 50. Optional q, categoryId, metadata (JSON object containment) and minRating (1–5, average stars) and reviewStatus filters; filtered results contain active assets only, and viewers only ever see published assets (not-required or approved). sort is newest (default) or rating (highest average first, unrated last).
          */
         get: operations["ListAssets"];
         put?: never;
@@ -244,7 +284,7 @@ export interface paths {
         };
         /**
          * Count matching active assets, in total and per category
-         * @description Takes the same q, categoryId, metadata and minRating filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.
+         * @description Takes the same q, categoryId, metadata, minRating and reviewStatus filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.
          */
         get: operations["GetAssetFacets"];
         put?: never;
@@ -324,6 +364,43 @@ export interface paths {
         post?: never;
         /** Soft-delete an asset (editors); physical retention is separate */
         delete: operations["DeleteAsset"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve, reject, revoke or reopen an asset (approvers and administrators)
+         * @description approve: pending → approved; reject: pending → rejected; revoke: approved or not-required → pending; reopen: rejected → pending. Reject and revoke need a comment. Nobody may approve an asset they uploaded. Send the ETag from GET in If-Match; a stale ETag returns 412.
+         */
+        post: operations["ReviewAsset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read an asset's review history, newest first (editors) */
+        get: operations["ListAssetReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -420,6 +497,8 @@ export interface components {
             updatedAt: string;
             /** @description Rating summary, including the caller's own rating. */
             rating: components["schemas"]["RatingSummary"];
+            /** @description Review status (ADR 0013): `not-required`, `pending`, `approved`, `changes-requested` or `rejected`. */
+            reviewStatus: string;
         };
         /** @description Counts for a search, scoped exactly like its results (catalog, active assets, filters). */
         AssetFacets: {
@@ -470,12 +549,24 @@ export interface components {
             updatedAt: string;
             /** @description Rating summary; the caller's own rating (mine) is always null in lists. */
             rating: components["schemas"]["RatingSummary"];
+            /** @description Review status, as in AssetDetails. */
+            reviewStatus: string;
+        };
+        /** @description A catalog's approval settings after a change. */
+        CatalogApprovalSettings: {
+            /** @description New assets wait for an approver. */
+            requiresApproval: boolean;
+            /**
+             * Format: int32
+             * @description Held assets published because approval was turned off.
+             */
+            publishedAssets: number | string;
         };
         /** @description A catalog member as returned to administrators. */
         CatalogMember: {
             /** @description Identity-provider subject. */
             subject: string;
-            /** @description Role name: `editor` or `viewer`. */
+            /** @description Role name: `approver`, `editor` or `viewer`. */
             role: string;
             /**
              * Format: date-time
@@ -497,8 +588,13 @@ export interface components {
              * @description Creation time (UTC).
              */
             createdAt: string;
-            /** @description The caller's access: `admin`, `editor` or `viewer`. */
+            /** @description The caller's access: `admin`, `approver`, `editor` or `viewer`. */
             access: string;
+            /**
+             * @description New assets wait for an approver before viewers see them (ADR 0013).
+             * @default false
+             */
+            requiresApproval: boolean;
         };
         /** @description Category tree node returned to clients. */
         CategoryDetails: {
@@ -632,6 +728,31 @@ export interface components {
             /** @description New display name, unique among siblings. */
             name: string;
         };
+        /** @description One entry of an asset's review history as returned by the API. */
+        ReviewEntry: {
+            /** @description Decision, e.g. `approve`. */
+            decision: string;
+            /** @description Review status before. */
+            from: string;
+            /** @description Review status after. */
+            to: string;
+            /** @description Reviewer, or `system`. */
+            subject: string;
+            /** @description Comment, if any. */
+            comment: null | string;
+            /**
+             * Format: date-time
+             * @description When the decision was made (UTC).
+             */
+            createdAt: string;
+        };
+        /** @description Body of `POST …/review`. */
+        ReviewRequest: {
+            /** @description `approve`, `reject`, `revoke` or `reopen`. */
+            decision: string;
+            /** @description Reviewer's comment; required to reject or revoke, at most 1000 characters. */
+            comment?: null | string;
+        };
         /** @description Public schema representation. */
         SchemaDetails: {
             /**
@@ -644,8 +765,13 @@ export interface components {
         };
         /** @description Request to grant or change a catalog role. */
         SetCatalogMemberRequest: {
-            /** @description Role: `editor` or `viewer`. */
+            /** @description Role: `approver`, `editor` or `viewer`. */
             role: string;
+        };
+        /** @description Request to change catalog settings. */
+        UpdateCatalogRequest: {
+            /** @description New assets wait for an approver (ADR 0013); null leaves it unchanged. */
+            requiresApproval: null | boolean;
         };
         /** @description An accepted upload. */
         UploadResult: {
@@ -1096,6 +1222,58 @@ export interface operations {
             };
         };
     };
+    GetReviewQueue: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number | string;
+            };
+            header?: never;
+            path: {
+                catalogId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     RenameCategory: {
         parameters: {
             query?: never;
@@ -1270,6 +1448,59 @@ export interface operations {
             };
         };
     };
+    UpdateCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                catalogId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCatalogRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogApprovalSettings"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     SetCatalogMember: {
         parameters: {
             query?: never;
@@ -1373,6 +1604,7 @@ export interface operations {
                 metadata?: string;
                 minRating?: number | string;
                 sort?: string;
+                reviewStatus?: string;
             };
             header?: never;
             path: {
@@ -1489,6 +1721,7 @@ export interface operations {
                 categoryId?: string;
                 metadata?: string;
                 minRating?: number | string;
+                reviewStatus?: string;
             };
             header?: never;
             path: {
@@ -1806,6 +2039,130 @@ export interface operations {
             };
             /** @description Precondition Required */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ReviewAsset: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string;
+            };
+            path: {
+                catalogId: string;
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDetails"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ListAssetReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                catalogId: string;
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewEntry"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

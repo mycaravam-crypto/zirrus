@@ -12,14 +12,16 @@ namespace Zirrus.Infrastructure.Persistence;
 internal sealed class AssetRatingStore(ZirrusDbContext db) : IAssetRatingStore
 {
     /// <inheritdoc />
-    public async Task<RatingWrite?> WriteAsync(Guid catalogId, Guid assetId, string subject, int? stars, DateTimeOffset now, CancellationToken cancellationToken)
+    public async Task<RatingWrite?> WriteAsync(Guid catalogId, Guid assetId, string subject, int? stars, bool includeUnpublished, DateTimeOffset now, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        // Only active assets can be rated; FOR UPDATE holds off deletion and other raters until commit.
+        // Only active assets the caller may see can be rated (viewers: published only, ADR 0013); FOR UPDATE
+        // holds off deletion, review decisions and other raters until commit.
         var locked = await db.Database.SqlQuery<Guid>($"""
             SELECT id AS "Value" FROM assets
             WHERE catalog_id = {catalogId} AND id = {assetId} AND state = 'Active'
+              AND ({includeUnpublished} OR review_status IN ('NotRequired', 'Approved'))
             FOR UPDATE
             """).ToListAsync(cancellationToken);
         if (locked.Count == 0)

@@ -20,6 +20,10 @@ internal sealed class IngestionStore(ZirrusDbContext db) : IIngestionStore
         db.Assets.SingleOrDefaultAsync(a => a.CatalogId == catalogId && a.Id == assetId, cancellationToken);
 
     /// <inheritdoc />
+    public Task<bool> RequiresApprovalAsync(Guid catalogId, CancellationToken cancellationToken) =>
+        db.Catalogs.AsNoTracking().Where(c => c.Id == catalogId).Select(c => c.RequiresApproval).SingleOrDefaultAsync(cancellationToken);
+
+    /// <inheritdoc />
     public void Add(Asset asset) => db.Assets.Add(asset);
 
     /// <inheritdoc />

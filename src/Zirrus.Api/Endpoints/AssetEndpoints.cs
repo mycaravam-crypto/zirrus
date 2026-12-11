@@ -22,32 +22,43 @@ internal static class AssetEndpoints
 
         // Lists the catalog's assets the caller may see, newest first, with cursor pagination.
         assets.MapGet("/", async (Guid catalogId, string? cursor, int? limit, string? q, Guid? categoryId, string? metadata, int? minRating, string? sort,
-                AssetUseCases useCases, CancellationToken cancellationToken) =>
+                string? reviewStatus, AssetUseCases useCases, CancellationToken cancellationToken) =>
             {
                 if (!TryParseSort(sort, out var order))
                 {
                     return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "sort must be 'newest' or 'rating'.");
                 }
 
-                var result = await useCases.ListAsync(catalogId, cursor, limit, cancellationToken, new AssetSearchFilter(q, categoryId, metadata, minRating), order);
+                if (!TryParseReviewStatus(reviewStatus, out var review))
+                {
+                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Unknown reviewStatus.");
+                }
+
+                var result = await useCases.ListAsync(catalogId, cursor, limit, cancellationToken, new AssetSearchFilter(q, categoryId, metadata, minRating, review), order);
                 return result.Status == OperationStatus.Ok ? Results.Ok(result.Value) : Problem(result.Status, result.Error);
             })
             .WithName("ListAssets")
             .WithSummary("List a catalog's assets, newest first or by rating (viewers see active assets only)")
-            .WithDescription("Cursor pagination: pass nextCursor from the previous page with the same sort; limit 1–200, default 50. Optional q, categoryId, metadata (JSON object containment) and minRating (1–5, average stars) filters; filtered results contain active assets only. sort is newest (default) or rating (highest average first, unrated last).")
+            .WithDescription("Cursor pagination: pass nextCursor from the previous page with the same sort; limit 1–200, default 50. Optional q, categoryId, metadata (JSON object containment) and minRating (1–5, average stars) and reviewStatus filters; filtered results contain active assets only, and viewers only ever see published assets (not-required or approved). sort is newest (default) or rating (highest average first, unrated last).")
             .Produces<AssetPage>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         // Counts for the same search, scoped like the list (never includes assets the caller cannot list).
-        assets.MapGet("/facets", async (Guid catalogId, string? q, Guid? categoryId, string? metadata, int? minRating, AssetUseCases useCases, CancellationToken cancellationToken) =>
+        assets.MapGet("/facets", async (Guid catalogId, string? q, Guid? categoryId, string? metadata, int? minRating, string? reviewStatus,
+                AssetUseCases useCases, CancellationToken cancellationToken) =>
             {
-                var result = await useCases.FacetsAsync(catalogId, new AssetSearchFilter(q, categoryId, metadata, minRating), cancellationToken);
+                if (!TryParseReviewStatus(reviewStatus, out var review))
+                {
+                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Unknown reviewStatus.");
+                }
+
+                var result = await useCases.FacetsAsync(catalogId, new AssetSearchFilter(q, categoryId, metadata, minRating, review), cancellationToken);
                 return result.Status == OperationStatus.Ok ? Results.Ok(result.Value) : Problem(result.Status, result.Error);
             })
             .WithName("GetAssetFacets")
             .WithSummary("Count matching active assets, in total and per category")
-            .WithDescription("Takes the same q, categoryId, metadata and minRating filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.")
+            .WithDescription("Takes the same q, categoryId, metadata, minRating and reviewStatus filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.")
             .Produces<AssetFacets>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -143,6 +154,46 @@ internal static class AssetEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
             .ProducesProblem(StatusCodes.Status428PreconditionRequired);
+
+        // Takes a review decision if If-Match carries the current revision (ADR 0013).
+        assets.MapPost("/{assetId:guid}/review", async (Guid catalogId, Guid assetId, [FromHeader(Name = "If-Match")] string? ifMatch,
+                ReviewRequest body, ReviewAsset review, HttpContext http, CancellationToken cancellationToken) =>
+            {
+                if (!TryParseRevision(ifMatch, out var revision))
+                {
+                    return Results.Problem(statusCode: StatusCodes.Status428PreconditionRequired,
+                        title: "If-Match with the asset's ETag is required.");
+                }
+
+                if (!TryParseDecision(body.Decision, out var decision))
+                {
+                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "decision must be 'approve', 'reject', 'revoke' or 'reopen'.");
+                }
+
+                return ToHttp(await review.DecideAsync(catalogId, assetId, decision, body.Comment, revision, cancellationToken), http);
+            })
+            .WithName("ReviewAsset")
+            .WithSummary("Approve, reject, revoke or reopen an asset (approvers and administrators)")
+            .WithDescription("approve: pending → approved; reject: pending → rejected; revoke: approved or not-required → pending; reopen: rejected → pending. Reject and revoke need a comment. Nobody may approve an asset they uploaded. Send the ETag from GET in If-Match; a stale ETag returns 412.")
+            .Produces<AssetDetails>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status428PreconditionRequired);
+
+        // Review history, newest first; editors, approvers and administrators.
+        assets.MapGet("/{assetId:guid}/reviews", async (Guid catalogId, Guid assetId, ReviewAsset review, CancellationToken cancellationToken) =>
+            {
+                var result = await review.HistoryAsync(catalogId, assetId, cancellationToken);
+                return result.Status == OperationStatus.Ok ? Results.Ok(result.Value) : Problem(result.Status, result.Error);
+            })
+            .WithName("ListAssetReviews")
+            .WithSummary("Read an asset's review history, newest first (editors)")
+            .Produces<IReadOnlyList<ReviewEntry>>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
         // Sets the caller's own rating; no If-Match, because ratings do not change the asset revision.
         assets.MapPut("/{assetId:guid}/rating", async (Guid catalogId, Guid assetId, RatingRequest body, RateAsset rate, CancellationToken cancellationToken) =>
@@ -348,6 +399,46 @@ internal static class AssetEndpoints
     /// <returns>The quoted tag, e.g. <c>"3"</c>.</returns>
     public static string ETagFor(int revision) => $"\"{revision.ToString(CultureInfo.InvariantCulture)}\"";
 
+    /// <summary>Parses an optional <c>reviewStatus</c> query value.</summary>
+    /// <param name="value">Query value, or null.</param>
+    /// <param name="status">Parsed status, or null when absent.</param>
+    /// <returns>Whether the value was absent or recognized.</returns>
+    private static bool TryParseReviewStatus(string? value, out ReviewStatus? status)
+    {
+        status = null;
+        if (string.IsNullOrEmpty(value))
+        {
+            return true;
+        }
+
+        if (!ReviewStatusNames.TryParse(value, out var parsed))
+        {
+            return false;
+        }
+
+        status = parsed;
+        return true;
+    }
+
+    /// <summary>Parses a review decision a person may take.</summary>
+    /// <param name="value">Decision name.</param>
+    /// <param name="decision">Parsed decision.</param>
+    /// <returns>Whether the value was recognized.</returns>
+    private static bool TryParseDecision(string? value, out ReviewDecision decision)
+    {
+        foreach (var candidate in new[] { ReviewDecision.Approve, ReviewDecision.Reject, ReviewDecision.Revoke, ReviewDecision.Reopen })
+        {
+            if (ReviewStatusNames.Of(candidate) == value)
+            {
+                decision = candidate;
+                return true;
+            }
+        }
+
+        decision = default;
+        return false;
+    }
+
     /// <summary>Parses the list's <c>sort</c> parameter.</summary>
     /// <param name="value">Query value; null or empty means newest first.</param>
     /// <param name="sort">Parsed order.</param>
@@ -395,3 +486,8 @@ internal static class AssetEndpoints
 /// <summary>Body of <c>PUT …/rating</c>.</summary>
 /// <param name="Stars">Stars, 1–5.</param>
 internal sealed record RatingRequest(int Stars);
+
+/// <summary>Body of <c>POST …/review</c>.</summary>
+/// <param name="Decision"><c>approve</c>, <c>reject</c>, <c>revoke</c> or <c>reopen</c>.</param>
+/// <param name="Comment">Reviewer's comment; required to reject or revoke, at most 1000 characters.</param>
+internal sealed record ReviewRequest(string Decision, string? Comment = null);

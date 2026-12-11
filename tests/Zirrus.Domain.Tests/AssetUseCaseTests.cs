@@ -24,6 +24,8 @@ public sealed class AssetUseCaseTests
     private readonly RecordingAudit _audit = new();
     private readonly Asset _active;
     private readonly Asset _pending;
+    private readonly Asset _held;
+    private readonly ReviewStore _reviews;
 
     public AssetUseCaseTests()
     {
@@ -35,6 +37,12 @@ public sealed class AssetUseCaseTests
         _active.BeginProcessing(Now);
         _active.Activate(Now);
         _pending = Asset.Start(_press, "b.jpg", "image/jpeg", "erin", Now);
+        _roles.Grants[("rita", _press.Id)] = CatalogRole.Approver;
+        _reviews = new ReviewStore(_assets);
+        _held = Asset.Start(_press, "c.jpg", "image/jpeg", "erin", Now);
+        _held.MarkStored(Sha, 3, Now);
+        _held.BeginProcessing(Now);
+        _held.Activate(Now, requiresApproval: true);
         _assets.Items.AddRange([_active, _pending]);
     }
 
@@ -220,6 +228,104 @@ public sealed class AssetUseCaseTests
         Assert.Equal(OperationStatus.NotFound, (await Rating("erin", store).SetAsync(_press.Id, _pending.Id, 3, Ct)).Status);
     }
 
+    [Theory]
+    [InlineData("victor", false)]
+    [InlineData("erin", true)]
+    [InlineData("rita", true)]
+    [InlineData("admin", true)]
+    public async Task Assets_held_for_review_are_hidden_from_viewers_only(string who, bool sees)
+    {
+        _assets.Items.Add(_held);
+        Assert.Equal(sees ? OperationStatus.Ok : OperationStatus.NotFound, (await For(who).GetAsync(_press.Id, _held.Id, Ct)).Status);
+        var listed = (await For(who).ListAsync(_press.Id, null, null, Ct)).Value!.Items.Select(a => a.Id);
+        Assert.Equal(sees, listed.Contains(_held.Id));
+        Assert.Equal(sees ? AssetScope.All : AssetScope.Published, _assets.LastScope);
+        var facets = (await For(who).FacetsAsync(_press.Id, new AssetSearchFilter(null, null, null), Ct)).Value!;
+        Assert.Equal(sees ? 2 : 1, facets.Total); // the active asset, plus the held one for editors
+        Assert.Equal("pending", (await For("erin").GetAsync(_press.Id, _held.Id, Ct)).Value!.ReviewStatus);
+    }
+
+    [Fact]
+    public async Task Approvers_approve_with_the_current_revision_and_the_decision_is_audited()
+    {
+        _assets.Items.Add(_held);
+        var result = await Review("rita").DecideAsync(_press.Id, _held.Id, ReviewDecision.Approve, " ok ", _held.Revision, Ct);
+        Assert.Equal(OperationStatus.Ok, result.Status);
+        Assert.Equal("approved", result.Value!.ReviewStatus);
+        Assert.Equal((ReviewDecision.Approve, "rita", "ok"), (_reviews.Added.Single().Decision, _reviews.Added.Single().Subject, _reviews.Added.Single().Comment));
+        var entry = _audit.Entries.Single();
+        Assert.Equal((AuditActions.ReviewApprove, "rita", _held.Id, $"from=pending; to=approved; revision={_held.Revision}"), (entry.Action, entry.Actor, entry.ResourceId, entry.Detail));
+        Assert.Equal(1, _assets.Saves);
+        Assert.Equal(OperationStatus.Ok, (await For("victor").GetAsync(_press.Id, _held.Id, Ct)).Status); // now published
+    }
+
+    [Theory]
+    [InlineData("erin", OperationStatus.Forbidden)] // editor, and the uploader
+    [InlineData("victor", OperationStatus.NotFound)] // cannot see the held asset
+    [InlineData("oscar", OperationStatus.NotFound)]
+    [InlineData(null, OperationStatus.NotFound)]
+    public async Task Only_approvers_and_administrators_decide(string? who, OperationStatus expected)
+    {
+        _assets.Items.Add(_held);
+        Assert.Equal(expected, (await Review(who).DecideAsync(_press.Id, _held.Id, ReviewDecision.Approve, null, _held.Revision, Ct)).Status);
+        Assert.Empty(_reviews.Added);
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Fact]
+    public async Task Nobody_approves_their_own_upload_but_may_reject_it()
+    {
+        _assets.Items.Add(_held);
+        var own = Asset.Start(_press, "own.jpg", "image/jpeg", "rita", Now);
+        own.MarkStored(Sha, 3, Now);
+        own.BeginProcessing(Now);
+        own.Activate(Now, requiresApproval: true);
+        _assets.Items.Add(own);
+        var denied = await Review("rita").DecideAsync(_press.Id, own.Id, ReviewDecision.Approve, null, own.Revision, Ct);
+        Assert.Equal((OperationStatus.Forbidden, ReviewStatus.Pending), (denied.Status, own.ReviewStatus));
+        Assert.Equal(OperationStatus.Ok, (await Review("rita").DecideAsync(_press.Id, own.Id, ReviewDecision.Reject, "blurry", own.Revision, Ct)).Status);
+        Assert.Equal(OperationStatus.Ok, (await Review("admin").DecideAsync(_press.Id, _held.Id, ReviewDecision.Approve, null, _held.Revision, Ct)).Status);
+    }
+
+    [Fact]
+    public async Task Decision_errors_map_to_precondition_conflict_and_invalid()
+    {
+        _assets.Items.Add(_held);
+        var review = Review("rita");
+        Assert.Equal(OperationStatus.PreconditionFailed, (await review.DecideAsync(_press.Id, _held.Id, ReviewDecision.Approve, null, _held.Revision - 1, Ct)).Status);
+        Assert.Equal(OperationStatus.Conflict, (await review.DecideAsync(_press.Id, _active.Id, ReviewDecision.Approve, null, _active.Revision, Ct)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await review.DecideAsync(_press.Id, _held.Id, ReviewDecision.Reject, null, _held.Revision, Ct)).Status);
+        Assert.Equal(OperationStatus.Invalid, (await review.DecideAsync(_press.Id, _held.Id, ReviewDecision.ApprovalDisabled, null, _held.Revision, Ct)).Status);
+        _assets.ConflictOnSave = true;
+        Assert.Equal(OperationStatus.PreconditionFailed, (await review.DecideAsync(_press.Id, _held.Id, ReviewDecision.Approve, null, _held.Revision, Ct)).Status);
+    }
+
+    [Theory]
+    [InlineData("erin", OperationStatus.Ok)]
+    [InlineData("rita", OperationStatus.Ok)]
+    [InlineData("victor", OperationStatus.Forbidden)]
+    public async Task History_and_queue_are_for_editors(string who, OperationStatus expected)
+    {
+        _assets.Items.Add(_held);
+        Assert.Equal(expected, (await Review(who).HistoryAsync(_press.Id, _active.Id, Ct)).Status);
+        var queue = await Review(who).QueueAsync(_press.Id, null, null, Ct);
+        Assert.Equal(expected, queue.Status);
+        if (expected == OperationStatus.Ok)
+        {
+            Assert.Equal([_held.Id], queue.Value!.Items.Select(a => a.Id));
+        }
+    }
+
+    [Fact]
+    public async Task Viewers_cannot_rate_held_assets_but_editors_can()
+    {
+        _assets.Items.Add(_held);
+        var store = new RatingStore();
+        await Rating("victor", store).SetAsync(_press.Id, _held.Id, 3, Ct);
+        await Rating("erin", store).SetAsync(_press.Id, _held.Id, 3, Ct);
+        Assert.Equal([false, true], store.IncludeUnpublished);
+    }
+
     [Fact]
     public async Task Get_of_an_unknown_asset_is_not_found() =>
         Assert.Equal(OperationStatus.NotFound, (await For("erin").GetAsync(_press.Id, Guid.NewGuid(), Ct)).Status);
@@ -360,6 +466,34 @@ public sealed class AssetUseCaseTests
         return new AssetUseCases(_assets, new CatalogAccess(_roles, new StaticUser(user), Organization), new FixedTime(Now), new Blobs(), _audit);
     }
 
+    private ReviewAsset Review(string? who) =>
+        new(_assets, _reviews, Access(who), new FixedTime(Now.AddHours(1)), _audit);
+
+    private CatalogAccess Access(string? who) => new(_roles, new StaticUser(who switch
+    {
+        null => null,
+        "admin" => new CurrentUser("alice", "Alice", IsOrganizationAdmin: true),
+        _ => new CurrentUser(who, who, IsOrganizationAdmin: false),
+    }), Organization);
+
+    private sealed class ReviewStore(Assets assets) : IAssetReviewStore
+    {
+        public List<AssetReview> Added { get; } = [];
+
+        public void Add(AssetReview review) => Added.Add(review);
+
+        public Task<IReadOnlyList<AssetReview>> ListAsync(Guid assetId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<AssetReview>>(Added.Where(r => r.AssetId == assetId).Reverse().ToList());
+
+        public Task<IReadOnlyList<AssetListRow>> QueueAsync(Guid catalogId, AssetListPosition? after, int limit, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<AssetListRow>>(assets.Items
+                .Where(a => a.CatalogId == catalogId && a.State == AssetState.Active && a.ReviewStatus == ReviewStatus.Pending)
+                .Select(a => new AssetListRow(AssetSummaryOf(a), new AssetListPosition(a.ReviewChangedAt, a.Id))).Take(limit).ToList());
+
+        private static AssetSummary AssetSummaryOf(Asset a) =>
+            new(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt, RatingSummary.From(0, 0), ReviewStatusNames.Of(a.ReviewStatus));
+    }
+
     private RateAsset Rating(string? who, RatingStore store) =>
         new(store, new CatalogAccess(_roles, new StaticUser(who is null ? null : new CurrentUser(who, who, IsOrganizationAdmin: false)), Organization), new FixedTime(Now), _audit);
 
@@ -367,10 +501,13 @@ public sealed class AssetUseCaseTests
     {
         public List<(Guid Asset, string Subject, int? Stars)> Writes { get; } = [];
 
+        public List<bool> IncludeUnpublished { get; } = [];
+
         public bool Missing { get; init; }
 
-        public Task<RatingWrite?> WriteAsync(Guid catalogId, Guid assetId, string subject, int? stars, DateTimeOffset now, CancellationToken cancellationToken)
+        public Task<RatingWrite?> WriteAsync(Guid catalogId, Guid assetId, string subject, int? stars, bool includeUnpublished, DateTimeOffset now, CancellationToken cancellationToken)
         {
+            IncludeUnpublished.Add(includeUnpublished);
             if (Missing)
             {
                 return Task.FromResult<RatingWrite?>(null);
@@ -387,7 +524,7 @@ public sealed class AssetUseCaseTests
 
         public Dictionary<(string, Guid), CatalogRole> Grants { get; } = [];
 
-        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role)>> ListAsync(Guid organizationId, string? subject, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval)>> ListAsync(Guid organizationId, string? subject, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<CatalogRole?> FindRoleAsync(Guid organizationId, Guid catalogId, string subject, CancellationToken cancellationToken) =>
@@ -420,15 +557,18 @@ public sealed class AssetUseCaseTests
 
         public Dictionary<(Guid Asset, string Subject), int> Ratings { get; } = [];
 
-        public Task<IReadOnlyList<AssetListRow>> ListAsync(Guid catalogId, bool activeOnly, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null, AssetSort sort = AssetSort.Newest)
+        public AssetScope? LastScope { get; private set; }
+
+        public Task<IReadOnlyList<AssetListRow>> ListAsync(Guid catalogId, AssetScope scope, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null, AssetSort sort = AssetSort.Newest)
         {
             LastSort = sort;
+            LastScope = scope;
             return Task.FromResult<IReadOnlyList<AssetListRow>>(Items
-                .Where(a => a.CatalogId == catalogId && (!activeOnly || a.State == AssetState.Active))
+                .Where(a => a.CatalogId == catalogId && InScope(a, scope))
                 .Where(a => after is not { } p || a.CreatedAt < p.CreatedAt || (a.CreatedAt == p.CreatedAt && a.Id.CompareTo(p.Id) < 0))
                 .OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Take(limit)
                 .Select(a => new AssetListRow(
-                    new AssetSummary(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt, RatingSummary.From(0, 0)),
+                    new AssetSummary(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt, RatingSummary.From(0, 0), ReviewStatusNames.Of(a.ReviewStatus)),
                     new AssetListPosition(a.CreatedAt, a.Id, sort == AssetSort.Rating ? 0m : null)))
                 .ToList());
         }
@@ -436,8 +576,15 @@ public sealed class AssetUseCaseTests
         public Task<int?> FindRatingAsync(Guid assetId, string subject, CancellationToken cancellationToken) =>
             Task.FromResult(Ratings.TryGetValue((assetId, subject), out var stars) ? stars : (int?)null);
 
-        public Task<AssetFacets> FacetsAsync(Guid catalogId, AssetSearchFilter filter, CancellationToken cancellationToken) =>
-            Task.FromResult(new AssetFacets(Items.Count(a => a.CatalogId == catalogId && a.State == AssetState.Active), []));
+        public Task<AssetFacets> FacetsAsync(Guid catalogId, AssetScope scope, AssetSearchFilter filter, CancellationToken cancellationToken) =>
+            Task.FromResult(new AssetFacets(Items.Count(a => a.CatalogId == catalogId && InScope(a, scope == AssetScope.All ? AssetScope.Active : scope)), []));
+
+        private static bool InScope(Asset asset, AssetScope scope) => scope switch
+        {
+            AssetScope.Published => asset.IsPublished,
+            AssetScope.Active => asset.State == AssetState.Active,
+            _ => true,
+        };
 
         public Task<bool> TrySaveChangesAsync(CancellationToken cancellationToken)
         {

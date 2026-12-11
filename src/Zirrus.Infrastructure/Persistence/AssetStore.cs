@@ -15,9 +15,9 @@ internal sealed class AssetStore(ZirrusDbContext db) : IAssetStore
         db.Assets.SingleOrDefaultAsync(a => a.CatalogId == catalogId && a.Id == assetId, cancellationToken);
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<AssetListRow>> ListAsync(Guid catalogId, bool activeOnly, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null, AssetSort sort = AssetSort.Newest)
+    public async Task<IReadOnlyList<AssetListRow>> ListAsync(Guid catalogId, AssetScope scope, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null, AssetSort sort = AssetSort.Newest)
     {
-        var query = Scoped(catalogId, activeOnly, filter);
+        var query = Scoped(catalogId, scope, filter);
         IOrderedQueryable<Asset> ordered;
         if (sort == AssetSort.Rating)
         {
@@ -43,11 +43,11 @@ internal sealed class AssetStore(ZirrusDbContext db) : IAssetStore
         }
 
         var rows = await ordered.Take(limit)
-            .Select(a => new { a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State, a.StatusReason, a.CreatedAt, a.UpdatedAt, a.RatingCount, a.RatingSum, a.RatingAverage })
+            .Select(a => new { a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State, a.StatusReason, a.CreatedAt, a.UpdatedAt, a.RatingCount, a.RatingSum, a.RatingAverage, a.ReviewStatus })
             .ToListAsync(cancellationToken);
         return rows.Select(a => new AssetListRow(
             new AssetSummary(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt,
-                RatingSummary.From(a.RatingCount, a.RatingSum)),
+                RatingSummary.From(a.RatingCount, a.RatingSum), ReviewStatusNames.Of(a.ReviewStatus)),
             new AssetListPosition(a.CreatedAt, a.Id, sort == AssetSort.Rating ? a.RatingAverage : null))).ToList();
     }
 
@@ -61,11 +61,11 @@ internal sealed class AssetStore(ZirrusDbContext db) : IAssetStore
     }
 
     /// <inheritdoc />
-    public async Task<AssetFacets> FacetsAsync(Guid catalogId, AssetSearchFilter filter, CancellationToken cancellationToken)
+    public async Task<AssetFacets> FacetsAsync(Guid catalogId, AssetScope scope, AssetSearchFilter filter, CancellationToken cancellationToken)
     {
-        // Same scope as the result list (catalog, active only, filters), so counts never include assets
+        // Same scope as the result list (catalog, caller's scope, filters), so counts never include assets
         // the caller could not page to.
-        var matching = Scoped(catalogId, activeOnly: true, filter);
+        var matching = Scoped(catalogId, scope, filter);
         var total = await matching.CountAsync(cancellationToken);
         var counts = await db.AssetCategories.AsNoTracking()
             .Where(c => c.CatalogId == catalogId && matching.Any(a => a.Id == c.AssetId))
@@ -83,17 +83,28 @@ internal sealed class AssetStore(ZirrusDbContext db) : IAssetStore
         return new AssetFacets(total, categories);
     }
 
-    /// <summary>Assets of one catalog visible in lists: never deleting or deleted; filters as given.</summary>
+    /// <summary>Assets of one catalog visible in lists: never deleting or deleted; scope and filters as given.</summary>
     /// <param name="catalogId">Catalog.</param>
-    /// <param name="activeOnly">Only active assets (viewers and every filtered search).</param>
+    /// <param name="scope">Published (viewers), active (editors' searches) or all.</param>
     /// <param name="filter">Optional search criteria.</param>
     /// <returns>The composable query.</returns>
-    private IQueryable<Asset> Scoped(Guid catalogId, bool activeOnly, AssetSearchFilter? filter)
+    private IQueryable<Asset> Scoped(Guid catalogId, AssetScope scope, AssetSearchFilter? filter)
     {
         var query = db.Assets.AsNoTracking().Where(a => a.CatalogId == catalogId && a.State != AssetState.Deleting && a.State != AssetState.Deleted);
-        if (activeOnly)
+        if (scope != AssetScope.All)
         {
             query = query.Where(a => a.State == AssetState.Active);
+        }
+
+        if (scope == AssetScope.Published)
+        {
+            // ADR 0013: viewers never see assets held back by review, in results or counts.
+            query = query.Where(a => a.ReviewStatus == ReviewStatus.NotRequired || a.ReviewStatus == ReviewStatus.Approved);
+        }
+
+        if (filter?.ReviewStatus is { } review)
+        {
+            query = query.Where(a => a.ReviewStatus == review);
         }
 
         if (filter?.Text is { Length: > 0 } text)

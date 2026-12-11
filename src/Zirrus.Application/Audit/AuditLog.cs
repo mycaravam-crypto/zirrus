@@ -57,6 +57,21 @@ public static class AuditActions
     /// <summary>A user removed their rating of an asset (ADR 0013).</summary>
     public const string RatingDelete = "asset.rating_delete";
 
+    /// <summary>An approver approved an asset (ADR 0013).</summary>
+    public const string ReviewApprove = "asset.review_approve";
+
+    /// <summary>An approver rejected an asset.</summary>
+    public const string ReviewReject = "asset.review_reject";
+
+    /// <summary>An approver withdrew an approval, holding the asset for review again.</summary>
+    public const string ReviewRevoke = "asset.review_revoke";
+
+    /// <summary>An approver reopened a rejected asset for review.</summary>
+    public const string ReviewReopen = "asset.review_reopen";
+
+    /// <summary>An administrator turned a catalog's approval requirement on or off.</summary>
+    public const string CatalogApprovalUpdate = "catalog.approval_update";
+
     /// <summary>A catalog was created.</summary>
     public const string CatalogCreate = "catalog.create";
 

@@ -112,6 +112,16 @@ namespace Zirrus.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("rating_sum");
 
+                    b.Property<DateTimeOffset>("ReviewChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("review_changed_at");
+
+                    b.Property<string>("ReviewStatus")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasColumnName("review_status");
+
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("integer")
@@ -168,11 +178,76 @@ namespace Zirrus.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CatalogId", "State", "UpdatedAt");
 
+                    b.HasIndex("CatalogId", "ReviewStatus", "ReviewChangedAt", "Id")
+                        .HasDatabaseName("ix_assets_review_queue");
+
                     b.ToTable("assets", null, t =>
                         {
                             t.HasCheckConstraint("ck_assets_rating", "rating_count >= 0 AND rating_sum BETWEEN rating_count AND rating_count * 5");
 
+                            t.HasCheckConstraint("ck_assets_review_status", "review_status IN ('NotRequired', 'Pending', 'Approved', 'ChangesRequested', 'Rejected')");
+
                             t.HasCheckConstraint("ck_assets_sha256", "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'");
+                        });
+                });
+
+            modelBuilder.Entity("Zirrus.Domain.Assets.AssetReview", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AssetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("asset_id");
+
+                    b.Property<Guid>("CatalogId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("catalog_id");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("comment");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasColumnName("decision");
+
+                    b.Property<string>("FromStatus")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasColumnName("from_status");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("subject");
+
+                    b.Property<string>("ToStatus")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasColumnName("to_status");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("asset_reviews", null, t =>
+                        {
+                            t.ExcludeFromMigrations();
                         });
                 });
 
@@ -451,6 +526,10 @@ namespace Zirrus.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid")
                         .HasColumnName("organization_id");
+
+                    b.Property<bool>("RequiresApproval")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requires_approval");
 
                     b.HasKey("Id");
 

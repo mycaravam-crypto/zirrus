@@ -7,8 +7,9 @@ namespace Zirrus.Application.Catalogs;
 /// <param name="Id">Catalog identifier.</param>
 /// <param name="Name">Display name.</param>
 /// <param name="CreatedAt">Creation time (UTC).</param>
-/// <param name="Access">The caller's access: <c>admin</c>, <c>editor</c> or <c>viewer</c>.</param>
-public sealed record CatalogSummary(Guid Id, string Name, DateTimeOffset CreatedAt, string Access);
+/// <param name="Access">The caller's access: <c>admin</c>, <c>approver</c>, <c>editor</c> or <c>viewer</c>.</param>
+/// <param name="RequiresApproval">New assets wait for an approver before viewers see them (ADR 0013).</param>
+public sealed record CatalogSummary(Guid Id, string Name, DateTimeOffset CreatedAt, string Access, bool RequiresApproval = false);
 
 /// <summary>Port for reading catalogs and memberships; implemented by the infrastructure layer.</summary>
 public interface ICatalogReader
@@ -18,7 +19,7 @@ public interface ICatalogReader
     /// <param name="subject">Only catalogs this subject is a member of; null lists all catalogs.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     /// <returns>Catalogs with the subject's role, or null role when listing all.</returns>
-    Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role)>> ListAsync(
+    Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval)>> ListAsync(
         Guid organizationId, string? subject, CancellationToken cancellationToken);
 
     /// <summary>Gets the subject's role in a catalog of the organization.</summary>
@@ -57,11 +58,11 @@ public sealed class ListCatalogs(ICatalogReader reader, ICurrentUserAccessor use
         }
 
         var rows = await reader.ListAsync(organization.Id, user.IsOrganizationAdmin ? null : user.Subject, cancellationToken);
-        return rows.Select(r => new CatalogSummary(r.Id, r.Name, r.CreatedAt, AccessName(user, r.Role))).ToList();
+        return rows.Select(r => new CatalogSummary(r.Id, r.Name, r.CreatedAt, AccessName(user, r.Role), r.RequiresApproval)).ToList();
     }
 
     private static string AccessName(CurrentUser user, CatalogRole? role) =>
-        user.IsOrganizationAdmin ? "admin" : role == CatalogRole.Editor ? "editor" : "viewer";
+        user.IsOrganizationAdmin ? "admin" : CatalogAdministration.RoleName(role ?? CatalogRole.Viewer);
 }
 
 /// <summary>
@@ -86,12 +87,19 @@ public sealed class CatalogAccess(ICatalogReader reader, ICurrentUserAccessor us
     public async Task<bool> CanReadAsync(Guid catalogId, CancellationToken cancellationToken) =>
         await RoleAsync(catalogId, cancellationToken) is not null;
 
-    /// <summary>True when the caller may change catalog content (admin or editor).</summary>
+    /// <summary>True when the caller may change catalog content (admin, approver or editor).</summary>
     /// <param name="catalogId">Catalog.</param>
     /// <param name="cancellationToken">Cancels the check.</param>
     /// <returns>Whether editing is allowed.</returns>
     public async Task<bool> CanEditAsync(Guid catalogId, CancellationToken cancellationToken) =>
-        await RoleAsync(catalogId, cancellationToken) == CatalogRole.Editor;
+        await RoleAsync(catalogId, cancellationToken) is { } role && role.CanEdit();
+
+    /// <summary>True when the caller may take review decisions (admin or approver; ADR 0013).</summary>
+    /// <param name="catalogId">Catalog.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    /// <returns>Whether reviewing is allowed.</returns>
+    public async Task<bool> CanApproveAsync(Guid catalogId, CancellationToken cancellationToken) =>
+        await RoleAsync(catalogId, cancellationToken) is { } role && role.CanApprove();
 
     private async Task<CatalogRole?> RoleAsync(Guid catalogId, CancellationToken cancellationToken)
     {
@@ -102,8 +110,8 @@ public sealed class CatalogAccess(ICatalogReader reader, ICurrentUserAccessor us
 
         if (user.IsOrganizationAdmin)
         {
-            // Admins act as editors in every existing catalog of their organization.
-            return await reader.ExistsAsync(organization.Id, catalogId, cancellationToken) ? CatalogRole.Editor : null;
+            // Admins act as approvers (and so editors) in every existing catalog of their organization.
+            return await reader.ExistsAsync(organization.Id, catalogId, cancellationToken) ? CatalogRole.Approver : null;
         }
 
         return await reader.FindRoleAsync(organization.Id, catalogId, user.Subject, cancellationToken);

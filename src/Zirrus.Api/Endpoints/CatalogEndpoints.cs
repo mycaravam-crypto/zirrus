@@ -1,5 +1,6 @@
 using Zirrus.Api.Security;
 using Zirrus.Application;
+using Zirrus.Application.Assets;
 using Zirrus.Application.Catalogs;
 using Zirrus.Domain.Catalogs;
 
@@ -10,8 +11,12 @@ namespace Zirrus.Api.Endpoints;
 public sealed record CreateCatalogRequest(string Name);
 
 /// <summary>Request to grant or change a catalog role.</summary>
-/// <param name="Role">Role: <c>editor</c> or <c>viewer</c>.</param>
+/// <param name="Role">Role: <c>approver</c>, <c>editor</c> or <c>viewer</c>.</param>
 public sealed record SetCatalogMemberRequest(string Role);
+
+/// <summary>Request to change catalog settings.</summary>
+/// <param name="RequiresApproval">New assets wait for an approver (ADR 0013); null leaves it unchanged.</param>
+public sealed record UpdateCatalogRequest(bool? RequiresApproval);
 
 /// <summary>Request to create a category.</summary>
 /// <param name="Name">Display name.</param>
@@ -184,13 +189,42 @@ internal static class CatalogEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        // Turns the catalog's approval requirement on or off (ADR 0013); organization administrators only.
+        admin.MapPatch("/{catalogId:guid}", async (Guid catalogId, UpdateCatalogRequest request, CatalogAdministration administration, CancellationToken cancellationToken) =>
+            {
+                if (request.RequiresApproval is not { } requiresApproval)
+                {
+                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Nothing to change: send requiresApproval.");
+                }
+
+                return ToHttp(await administration.SetApprovalAsync(catalogId, requiresApproval, cancellationToken));
+            })
+            .WithName("UpdateCatalog")
+            .WithSummary("Change catalog settings (organization administrators only)")
+            .WithDescription("requiresApproval: newly activated assets wait for an approver before viewers see them. Turning it off approves every held asset and reports how many were published.")
+            .Produces<CatalogApprovalSettings>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        // Active assets waiting for review, longest waiting first; editors, approvers and administrators.
+        catalogs.MapGet("/{catalogId:guid}/review-queue", async (Guid catalogId, string? cursor, int? limit, ReviewAsset review, CancellationToken cancellationToken) =>
+                ToHttp(await review.QueueAsync(catalogId, cursor, limit, cancellationToken)))
+            .WithName("GetReviewQueue")
+            .WithSummary("List assets waiting for review, longest waiting first (editors)")
+            .WithDescription("Cursor pagination as for the asset list; limit 1–200, default 50.")
+            .Produces<AssetPage>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         // Grants or changes a user's role in a catalog; organization administrators only.
         admin.MapPut("/{catalogId:guid}/members/{subject}", async (Guid catalogId, string subject, SetCatalogMemberRequest request,
                 CatalogAdministration administration, CancellationToken cancellationToken) =>
             {
                 if (!TryParseRole(request.Role, out var role))
                 {
-                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Role must be 'editor' or 'viewer'.");
+                    return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Role must be 'approver', 'editor' or 'viewer'.");
                 }
 
                 return ToHttp(await administration.SetMemberAsync(catalogId, subject, role, cancellationToken));
@@ -223,6 +257,9 @@ internal static class CatalogEndpoints
         {
             case "EDITOR":
                 role = CatalogRole.Editor;
+                return true;
+            case "APPROVER":
+                role = CatalogRole.Approver;
                 return true;
             case "VIEWER":
                 return true;

@@ -46,7 +46,7 @@ For ratings:
   ```
 
   Reject and request-changes require a comment. Every decision sends the asset's ETag in `If-Match` and increments `Asset.Revision`, so a decision based on a stale view fails with 412.
-- **Roles:** new `CatalogRole.Approver`, a superset of `Editor`. Organization administrators may always decide. Unless `AllowSelfApproval` is set, the uploader (`Asset.CreatedBy`) cannot approve their own asset (four-eyes rule).
+- **Roles:** new `CatalogRole.Approver`, a superset of `Editor`. Organization administrators may always decide. Unless `AllowSelfApproval` is set (phase 3), nobody — administrators included — can approve an asset they uploaded (`Asset.CreatedBy`; four-eyes rule).
 - **Enabling approval** on a catalog leaves existing assets `NotRequired`; only assets activated afterwards start `Pending`.
 - **Disabling approval** moves `Pending` and `ChangesRequested` assets to `Approved` in the same transaction as the setting change (eager, as in ADR 0012), so readers never consult the catalog setting to decide visibility. `Rejected` assets stay hidden.
 - **Metadata edits after approval** do not reset the decision. Originals are immutable, so the approved image cannot change.
@@ -95,4 +95,10 @@ Star widget in the details panel (keyboard operable, WCAG 2.2 AA per Q6), averag
 - Are notifications needed in the first approval release?
 
 ## Status
-Proposed. On 2026-12-11 the repository owner asked for this ADR and for implementation to begin; phase 1 (ratings) is being implemented on that instruction. Acceptance follows the process in the [ADR index](README.md).
+Proposed. On 2026-12-11 the repository owner asked for this ADR and for implementation to begin; phase 1 (ratings) and phase 2 (approval core) are implemented on that instruction. Acceptance follows the process in the [ADR index](README.md).
+
+### Phase 2 implementation notes
+- API names of review statuses are kebab-case: `not-required`, `pending`, `approved`, `changes-requested`, `rejected`. `changes-requested` exists in the schema but no phase 2 decision produces it (phase 3).
+- Editors and approvers can preview and download assets held for review; viewers get 404 on every route (details, content, renditions, rating, history).
+- The four-eyes rule is always on in phase 2; `AllowSelfApproval` arrives with phase 3. It applies to administrators too.
+- Known window: activation reads the catalog setting before its commit. If an administrator turns approval off in that moment, the asset stays pending in a catalog that no longer requires approval. It is listed in the review queue and approvers or administrators can approve it; no trigger or lock was added for this rare case.

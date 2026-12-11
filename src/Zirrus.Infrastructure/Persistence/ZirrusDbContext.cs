@@ -17,6 +17,9 @@ public sealed class ZirrusDbContext(DbContextOptions<ZirrusDbContext> options) :
     /// <summary>Assets.</summary>
     public DbSet<Asset> Assets => Set<Asset>();
 
+    /// <summary>Review history of assets (ADR 0013).</summary>
+    public DbSet<AssetReview> AssetReviews => Set<AssetReview>();
+
     /// <summary>Renditions of assets.</summary>
     public DbSet<Rendition> Renditions => Set<Rendition>();
 
@@ -67,6 +70,7 @@ public sealed class ZirrusDbContext(DbContextOptions<ZirrusDbContext> options) :
             e.Property(c => c.OrganizationId).HasColumnName("organization_id");
             e.Property(c => c.Name).HasColumnName("name").HasMaxLength(Catalog.MaxNameLength);
             e.Property(c => c.CreatedAt).HasColumnName("created_at");
+            e.Property(c => c.RequiresApproval).HasColumnName("requires_approval");
             e.HasIndex(c => new { c.OrganizationId, c.Name }).IsUnique();
 
             // Composite alternate key: memberships, assets and categories reference (organization_id, id),
@@ -119,6 +123,7 @@ public sealed class ZirrusDbContext(DbContextOptions<ZirrusDbContext> options) :
             {
                 t.HasCheckConstraint("ck_assets_sha256", "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'");
                 t.HasCheckConstraint("ck_assets_rating", "rating_count >= 0 AND rating_sum BETWEEN rating_count AND rating_count * 5");
+                t.HasCheckConstraint("ck_assets_review_status", "review_status IN ('NotRequired', 'Pending', 'Approved', 'ChangesRequested', 'Rejected')");
             });
             e.HasKey(a => a.Id);
             e.Property(a => a.OriginalKey).HasMaxLength(BlobKey.MaxLength);
@@ -126,6 +131,8 @@ public sealed class ZirrusDbContext(DbContextOptions<ZirrusDbContext> options) :
             e.Property(a => a.MediaType).HasMaxLength(Asset.MaxMediaTypeLength);
             e.Property(a => a.Sha256).HasMaxLength(64).IsFixedLength();
             e.Property(a => a.State).HasConversion<string>().HasMaxLength(16);
+            e.Property(a => a.ReviewStatus).HasConversion<string>().HasMaxLength(24);
+            e.Ignore(a => a.IsPublished);
             e.Property(a => a.StatusReason).HasMaxLength(Asset.MaxReasonLength);
             e.Property(a => a.CreatedBy).HasMaxLength(CatalogMembership.MaxSubjectLength);
             e.Property(a => a.Metadata).HasColumnType("jsonb");
@@ -155,7 +162,21 @@ public sealed class ZirrusDbContext(DbContextOptions<ZirrusDbContext> options) :
             e.HasIndex(a => new { a.State, a.StateChangedAt });
             e.HasIndex(a => new { a.CatalogId, a.RatingAverage, a.CreatedAt, a.Id }).IsDescending(false, true, true, true)
                 .HasDatabaseName("ix_assets_catalog_id_rating_average");
+            e.HasIndex(a => new { a.CatalogId, a.ReviewStatus, a.ReviewChangedAt, a.Id }).HasDatabaseName("ix_assets_review_queue");
             e.HasIndex(a => a.Metadata).HasMethod("gin").HasOperators("jsonb_path_ops");
+        });
+
+        // SQL-managed like the audit tables (AssetReviews migration); EF Core only reads and inserts rows.
+        modelBuilder.Entity<AssetReview>(e =>
+        {
+            e.ToTable("asset_reviews", t => t.ExcludeFromMigrations());
+            e.HasKey(r => r.Id);
+            e.Property(r => r.Decision).HasConversion<string>().HasMaxLength(24);
+            e.Property(r => r.FromStatus).HasConversion<string>().HasMaxLength(24);
+            e.Property(r => r.ToStatus).HasConversion<string>().HasMaxLength(24);
+            e.Property(r => r.Subject).HasMaxLength(CatalogMembership.MaxSubjectLength);
+            e.Property(r => r.Comment).HasMaxLength(AssetReview.MaxCommentLength);
+            SnakeCaseColumns(e);
         });
 
         modelBuilder.Entity<Rendition>(e =>

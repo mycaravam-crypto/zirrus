@@ -21,14 +21,16 @@ public interface IAssetRatingStore
     /// <param name="assetId">Asset.</param>
     /// <param name="subject">Rating user.</param>
     /// <param name="stars">New stars, or null to remove the rating.</param>
+    /// <param name="includeUnpublished">Also accept active assets held back by review (editors and approvers).</param>
     /// <param name="now">Current time.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
-    /// <returns>The outcome, or null when the catalog has no such active asset.</returns>
-    Task<RatingWrite?> WriteAsync(Guid catalogId, Guid assetId, string subject, int? stars, DateTimeOffset now, CancellationToken cancellationToken);
+    /// <returns>The outcome, or null when the catalog has no such asset the caller may see.</returns>
+    Task<RatingWrite?> WriteAsync(Guid catalogId, Guid assetId, string subject, int? stars, bool includeUnpublished, DateTimeOffset now, CancellationToken cancellationToken);
 }
 
 /// <summary>
 /// Lets anyone who can see an active asset rate it with 1–5 stars, one rating per user (ADR 0013).
+/// Viewers can only rate published assets; assets held back by review are not found for them.
 /// Ratings do not change the asset's revision, so they never invalidate a metadata edit's ETag.
 /// </summary>
 /// <param name="store">Rating persistence.</param>
@@ -74,7 +76,8 @@ public sealed class RateAsset(IAssetRatingStore store, CatalogAccess access, Tim
         audit.Record(stars is { } value
             ? new AuditEntry(AuditActions.RatingSet, subject, access.OrganizationId, catalogId, assetId, $"stars={value}")
             : new AuditEntry(AuditActions.RatingDelete, subject, access.OrganizationId, catalogId, assetId));
-        var result = await store.WriteAsync(catalogId, assetId, subject, stars, time.GetUtcNow(), cancellationToken);
+        var canEdit = await access.CanEditAsync(catalogId, cancellationToken);
+        var result = await store.WriteAsync(catalogId, assetId, subject, stars, canEdit, time.GetUtcNow(), cancellationToken);
         return result is null
             ? OperationResult.Fail<RatingSummary>(OperationStatus.NotFound, NotFound)
             : OperationResult.Ok(result.Summary);

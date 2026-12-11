@@ -340,15 +340,15 @@ public sealed class CatalogAccessTests
         private readonly List<Catalog> _catalogs = [];
         private readonly List<CatalogMembership> _memberships = [];
 
-        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role)>> ListAsync(
+        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval)>> ListAsync(
             Guid organizationId, string? subject, CancellationToken cancellationToken)
         {
-            IReadOnlyList<(Guid, string, DateTimeOffset, CatalogRole?)> rows = _catalogs
+            IReadOnlyList<(Guid, string, DateTimeOffset, CatalogRole?, bool)> rows = _catalogs
                 .Where(c => c.OrganizationId == organizationId)
                 .Select(c => (c, role: _memberships.FirstOrDefault(m => m.CatalogId == c.Id && m.Subject == subject)?.Role))
                 .Where(x => subject is null || x.role is not null)
                 .OrderBy(x => x.c.Name, StringComparer.Ordinal)
-                .Select(x => (x.c.Id, x.c.Name, x.c.CreatedAt, x.role))
+                .Select(x => (x.c.Id, x.c.Name, x.c.CreatedAt, x.role, x.c.RequiresApproval))
                 .ToList();
             return Task.FromResult(rows);
         }
@@ -375,5 +375,15 @@ public sealed class CatalogAccessTests
         public void Remove(CatalogMembership membership) => _memberships.Remove(membership);
 
         public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public int ApprovalSaves { get; private set; }
+
+        public int HeldAssets { get; set; }
+
+        public Task<int> SaveApprovalSettingAsync(Catalog catalog, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ApprovalSaves++;
+            return Task.FromResult(catalog.RequiresApproval ? 0 : HeldAssets);
+        }
     }
 }

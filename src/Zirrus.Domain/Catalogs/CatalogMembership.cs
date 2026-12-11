@@ -8,6 +8,9 @@ public enum CatalogRole
 
     /// <summary>Additionally uploads, edits metadata, assigns categories, deletes and retries.</summary>
     Editor = 1,
+
+    /// <summary>Everything an editor may do, plus approving and rejecting assets (ADR 0013).</summary>
+    Approver = 2,
 }
 
 /// <summary>
@@ -83,5 +86,19 @@ public sealed class CatalogMembership
     }
 
     /// <summary>True when the role allows changing catalog content.</summary>
-    public bool CanEdit => Role == CatalogRole.Editor;
+    public bool CanEdit => Role.CanEdit();
+}
+
+/// <summary>Capabilities of catalog roles.</summary>
+public static class CatalogRoleCapabilities
+{
+    /// <summary>True when the role may change catalog content (editor or approver).</summary>
+    /// <param name="role">Role.</param>
+    /// <returns>Whether editing is allowed.</returns>
+    public static bool CanEdit(this CatalogRole role) => role is CatalogRole.Editor or CatalogRole.Approver;
+
+    /// <summary>True when the role may take review decisions (approver).</summary>
+    /// <param name="role">Role.</param>
+    /// <returns>Whether reviewing is allowed.</returns>
+    public static bool CanApprove(this CatalogRole role) => role == CatalogRole.Approver;
 }

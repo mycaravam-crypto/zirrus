@@ -20,6 +20,7 @@ namespace Zirrus.Application.Assets;
 /// <param name="CreatedAt">Creation time (UTC).</param>
 /// <param name="UpdatedAt">Last change (UTC).</param>
 /// <param name="Rating">Rating summary, including the caller's own rating.</param>
+/// <param name="ReviewStatus">Review status (ADR 0013): <c>not-required</c>, <c>pending</c>, <c>approved</c>, <c>changes-requested</c> or <c>rejected</c>.</param>
 public sealed record AssetDetails(
     Guid Id,
     Guid CatalogId,
@@ -33,7 +34,8 @@ public sealed record AssetDetails(
     int Revision,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    RatingSummary Rating)
+    RatingSummary Rating,
+    string ReviewStatus)
 {
     /// <summary>Maps an asset to the read model.</summary>
     /// <param name="asset">Asset.</param>
@@ -44,7 +46,7 @@ public sealed record AssetDetails(
         ArgumentNullException.ThrowIfNull(asset);
         return new(asset.Id, asset.CatalogId, asset.FileName, asset.MediaType, asset.SizeBytes, asset.Sha256,
             asset.State.ToString().ToLowerInvariant(), asset.StatusReason, ParseObject(asset.Metadata), asset.Revision, asset.CreatedAt, asset.UpdatedAt,
-            RatingSummary.From(asset.RatingCount, asset.RatingSum, myRating));
+            RatingSummary.From(asset.RatingCount, asset.RatingSum, myRating), ReviewStatusNames.Of(asset.ReviewStatus));
     }
 
     private static JsonElement ParseObject(string json)
@@ -64,7 +66,66 @@ public sealed record AssetDetails(
 /// <param name="CreatedAt">Upload time (UTC).</param>
 /// <param name="UpdatedAt">Last change (UTC).</param>
 /// <param name="Rating">Rating summary; the caller's own rating (mine) is always null in lists.</param>
-public sealed record AssetSummary(Guid Id, string FileName, string MediaType, long? SizeBytes, string State, string? StatusReason, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, RatingSummary Rating);
+/// <param name="ReviewStatus">Review status, as in <see cref="AssetDetails"/>.</param>
+public sealed record AssetSummary(Guid Id, string FileName, string MediaType, long? SizeBytes, string State, string? StatusReason, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, RatingSummary Rating, string ReviewStatus);
+
+/// <summary>API names of review statuses and decisions.</summary>
+public static class ReviewStatusNames
+{
+    /// <summary>API name of a review status.</summary>
+    /// <param name="status">Status.</param>
+    /// <returns>Kebab-case name, e.g. <c>not-required</c>.</returns>
+    public static string Of(ReviewStatus status) => status switch
+    {
+        ReviewStatus.NotRequired => "not-required",
+        ReviewStatus.Pending => "pending",
+        ReviewStatus.Approved => "approved",
+        ReviewStatus.ChangesRequested => "changes-requested",
+        ReviewStatus.Rejected => "rejected",
+        _ => status.ToString().ToLowerInvariant(),
+    };
+
+    /// <summary>Parses an API status name.</summary>
+    /// <param name="value">Name.</param>
+    /// <param name="status">Parsed status.</param>
+    /// <returns>Whether the name is known.</returns>
+    public static bool TryParse(string? value, out ReviewStatus status)
+    {
+        foreach (var candidate in Enum.GetValues<ReviewStatus>())
+        {
+            if (Of(candidate) == value)
+            {
+                status = candidate;
+                return true;
+            }
+        }
+
+        status = default;
+        return false;
+    }
+
+    /// <summary>API name of a decision.</summary>
+    /// <param name="decision">Decision.</param>
+    /// <returns>Kebab-case name, e.g. <c>approve</c>.</returns>
+    public static string Of(ReviewDecision decision) => decision switch
+    {
+        ReviewDecision.ApprovalDisabled => "approval-disabled",
+        _ => decision.ToString().ToLowerInvariant(),
+    };
+}
+
+/// <summary>Which assets of a catalog a list or count may include.</summary>
+public enum AssetScope
+{
+    /// <summary>Published assets only: active and approved or not under review (viewers).</summary>
+    Published = 0,
+
+    /// <summary>Active assets in any review status (editors' searches).</summary>
+    Active = 1,
+
+    /// <summary>Every asset that is not being deleted (editors' unfiltered list).</summary>
+    All = 2,
+}
 
 /// <summary>Per-user ratings of an asset (ADR 0013).</summary>
 /// <param name="Count">Number of ratings.</param>
@@ -194,14 +255,14 @@ public interface IAssetStore
 
     /// <summary>Lists a catalog's assets, excluding deleted ones, newest first or by rating.</summary>
     /// <param name="catalogId">Catalog.</param>
-    /// <param name="activeOnly">Only active assets (viewers).</param>
+    /// <param name="scope">Which assets the caller may list.</param>
     /// <param name="after">Keyset position to continue after, or null for the first page; its sort matches <paramref name="sort"/>.</param>
     /// <param name="limit">Maximum rows.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     /// <param name="filter">Optional search criteria.</param>
     /// <param name="sort">Order.</param>
     /// <returns>The rows with their keyset positions.</returns>
-    Task<IReadOnlyList<AssetListRow>> ListAsync(Guid catalogId, bool activeOnly, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null, AssetSort sort = AssetSort.Newest);
+    Task<IReadOnlyList<AssetListRow>> ListAsync(Guid catalogId, AssetScope scope, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null, AssetSort sort = AssetSort.Newest);
 
     /// <summary>Finds a user's own rating of an asset.</summary>
     /// <param name="assetId">Asset.</param>
@@ -210,12 +271,13 @@ public interface IAssetStore
     /// <returns>The stars, or null.</returns>
     Task<int?> FindRatingAsync(Guid assetId, string subject, CancellationToken cancellationToken);
 
-    /// <summary>Counts active assets matching the filter, in total and per category of the catalog.</summary>
+    /// <summary>Counts assets matching the filter, in total and per category of the catalog.</summary>
     /// <param name="catalogId">Catalog.</param>
+    /// <param name="scope">Which assets the caller may count; the same scope as their list.</param>
     /// <param name="filter">Search criteria (may be empty).</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     /// <returns>The counts.</returns>
-    Task<AssetFacets> FacetsAsync(Guid catalogId, AssetSearchFilter filter, CancellationToken cancellationToken);
+    Task<AssetFacets> FacetsAsync(Guid catalogId, AssetScope scope, AssetSearchFilter filter, CancellationToken cancellationToken);
 
     /// <summary>Loads the latest immutable metadata schema for the asset's organization and catalog.</summary>
     /// <param name="organizationId">Organization.</param>
@@ -300,7 +362,8 @@ public sealed class AssetUseCases(IAssetStore assets, CatalogAccess access, Time
         }
 
         var canEdit = await access.CanEditAsync(catalogId, cancellationToken);
-        var rows = await assets.ListAsync(catalogId, activeOnly: !canEdit || filter?.HasCriteria == true, after, size + 1, cancellationToken, filter, sort);
+        var scope = !canEdit ? AssetScope.Published : filter?.HasCriteria == true ? AssetScope.Active : AssetScope.All;
+        var rows = await assets.ListAsync(catalogId, scope, after, size + 1, cancellationToken, filter, sort);
         var page = rows.Take(size).ToList();
         var next = rows.Count > size ? page[^1].Position.Encode() : null;
         return OperationResult.Ok(new AssetPage(page.Select(r => r.Summary).ToList(), next));
@@ -327,7 +390,8 @@ public sealed class AssetUseCases(IAssetStore assets, CatalogAccess access, Time
             return OperationResult.Fail<AssetFacets>(OperationStatus.Invalid, invalid);
         }
 
-        return OperationResult.Ok(await assets.FacetsAsync(catalogId, filter, cancellationToken));
+        var scope = await access.CanEditAsync(catalogId, cancellationToken) ? AssetScope.Active : AssetScope.Published;
+        return OperationResult.Ok(await assets.FacetsAsync(catalogId, scope, filter, cancellationToken));
     }
 
     /// <summary>
@@ -498,7 +562,8 @@ public sealed class AssetUseCases(IAssetStore assets, CatalogAccess access, Time
             return null;
         }
 
+        // Editors also open active assets that are held for review, so they can judge them.
         var asset = await assets.FindAsync(catalogId, assetId, cancellationToken);
-        return asset?.State == AssetState.Active ? asset : null;
+        return asset is not null && (asset.IsPublished || (asset.State == AssetState.Active && await access.CanEditAsync(catalogId, cancellationToken))) ? asset : null;
     }
 }

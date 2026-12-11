@@ -61,6 +61,8 @@ public sealed class Asset
         UpdatedAt = now;
         StateChangedAt = now;
         State = AssetState.Uploading;
+        ReviewStatus = ReviewStatus.NotRequired;
+        ReviewChangedAt = now;
         Revision = 1;
     }
 
@@ -102,6 +104,15 @@ public sealed class Asset
 
     /// <summary>Metadata extracted from the file (EXIF/IPTC/XMP), kept apart from user edits.</summary>
     public string? EmbeddedMetadata { get; private set; }
+
+    /// <summary>Editorial review status (ADR 0013); viewers see an active asset only when it is published.</summary>
+    public ReviewStatus ReviewStatus { get; private set; }
+
+    /// <summary>When the review status last changed; orders the review queue.</summary>
+    public DateTimeOffset ReviewChangedAt { get; private set; }
+
+    /// <summary>True when viewers may see the asset: active and not held back by review.</summary>
+    public bool IsPublished => State == AssetState.Active && AssetReviewRules.Published.Contains(ReviewStatus);
 
     /// <summary>
     /// Number of user ratings (ADR 0013). Maintained by the rating store in the same transaction as the
@@ -182,9 +193,60 @@ public sealed class Asset
     /// <param name="now">Current time.</param>
     public void BeginProcessing(DateTimeOffset now) => TransitionTo(AssetState.Processing, null, now);
 
-    /// <summary>Publishes the processed asset.</summary>
+    /// <summary>Activates the processed asset: published at once, or held for review when the catalog requires approval.</summary>
     /// <param name="now">Current time.</param>
-    public void Activate(DateTimeOffset now) => TransitionTo(AssetState.Active, null, now);
+    /// <param name="requiresApproval">The catalog requires approval (ADR 0013).</param>
+    public void Activate(DateTimeOffset now, bool requiresApproval = false)
+    {
+        TransitionTo(AssetState.Active, null, now);
+        ReviewStatus = requiresApproval ? ReviewStatus.Pending : ReviewStatus.NotRequired;
+        ReviewChangedAt = now;
+    }
+
+    /// <summary>
+    /// Applies a reviewer's decision if the caller saw the current revision, and returns the history entry
+    /// to store with it. Decisions are only taken on active assets.
+    /// </summary>
+    /// <param name="decision">Decision.</param>
+    /// <param name="subject">Reviewer.</param>
+    /// <param name="comment">Comment; required for reject and revoke.</param>
+    /// <param name="expectedRevision">Revision the reviewer saw (from If-Match).</param>
+    /// <param name="now">Current time.</param>
+    /// <returns>The history entry.</returns>
+    /// <exception cref="RevisionMismatchException">The revision is stale.</exception>
+    /// <exception cref="ReviewTransitionException">The asset is not active, or the decision is not allowed from its status.</exception>
+    /// <exception cref="ArgumentException">A required comment is missing, or the comment is too long.</exception>
+    public AssetReview Decide(ReviewDecision decision, string subject, string? comment, int expectedRevision, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(subject);
+        if (expectedRevision != Revision)
+        {
+            throw new RevisionMismatchException($"Expected revision {expectedRevision}, current revision is {Revision}.");
+        }
+
+        comment = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
+        if (comment is null && AssetReviewRules.RequiresComment(decision))
+        {
+            throw new ArgumentException($"A comment is required to {decision.ToString().ToLowerInvariant()}.", nameof(comment));
+        }
+
+        if (comment is { Length: > AssetReview.MaxCommentLength } || (comment is not null && comment.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t'))))
+        {
+            throw new ArgumentException($"Comment must be at most {AssetReview.MaxCommentLength} characters without control characters.", nameof(comment));
+        }
+
+        if (State != AssetState.Active)
+        {
+            throw new ReviewTransitionException("Only active assets can be reviewed.");
+        }
+
+        var from = ReviewStatus;
+        ReviewStatus = AssetReviewRules.Target(decision, from)
+            ?? throw new ReviewTransitionException($"Cannot {decision.ToString().ToLowerInvariant()} an asset whose review status is {from}.");
+        ReviewChangedAt = now;
+        Touch(now);
+        return AssetReview.Record(this, decision, from, subject, comment, now);
+    }
 
     /// <summary>Rejects the asset (validation or malware); it is never served.</summary>
     /// <param name="reason">Error category and message.</param>
@@ -239,9 +301,9 @@ public sealed class Asset
 
     /// <summary>True when a user with the given catalog role may see the asset.</summary>
     /// <param name="canEdit">The user is an editor (or administrator) of the catalog.</param>
-    /// <returns>Viewers see only active assets; editors also see pending, rejected and failed ones.</returns>
+    /// <returns>Viewers see only published assets (active and approved or not under review); editors also see pending, rejected and failed ones.</returns>
     public bool IsVisibleTo(bool canEdit) =>
-        State == AssetState.Active || (canEdit && State is not (AssetState.Deleting or AssetState.Deleted));
+        IsPublished || (canEdit && State is not (AssetState.Deleting or AssetState.Deleted));
 
     /// <summary>True for 64 lowercase hex characters.</summary>
     /// <param name="value">Candidate checksum.</param>

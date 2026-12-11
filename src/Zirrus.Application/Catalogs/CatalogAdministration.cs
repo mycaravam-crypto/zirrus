@@ -43,11 +43,27 @@ public interface ICatalogStore
     /// <summary>Commits staged changes in one transaction.</summary>
     /// <param name="cancellationToken">Cancels the save.</param>
     Task SaveChangesAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Commits a changed approval setting with the staged audit entry. When the catalog no longer requires
+    /// approval, every held (pending or changes-requested) asset is approved by the system in the same
+    /// transaction, with a history entry each (ADR 0013).
+    /// </summary>
+    /// <param name="catalog">Tracked catalog with its new setting.</param>
+    /// <param name="now">Current time.</param>
+    /// <param name="cancellationToken">Cancels the save.</param>
+    /// <returns>Number of assets published by the change.</returns>
+    Task<int> SaveApprovalSettingAsync(Catalog catalog, DateTimeOffset now, CancellationToken cancellationToken);
 }
+
+/// <summary>A catalog's approval settings after a change.</summary>
+/// <param name="RequiresApproval">New assets wait for an approver.</param>
+/// <param name="PublishedAssets">Held assets published because approval was turned off.</param>
+public sealed record CatalogApprovalSettings(bool RequiresApproval, int PublishedAssets);
 
 /// <summary>A catalog member as returned to administrators.</summary>
 /// <param name="Subject">Identity-provider subject.</param>
-/// <param name="Role">Role name: <c>editor</c> or <c>viewer</c>.</param>
+/// <param name="Role">Role name: <c>approver</c>, <c>editor</c> or <c>viewer</c>.</param>
 /// <param name="GrantedAt">When the role was granted (UTC).</param>
 public sealed record CatalogMember(string Subject, string Role, DateTimeOffset GrantedAt);
 
@@ -159,6 +175,48 @@ public sealed class CatalogAdministration(ICatalogStore store, ICurrentUserAcces
         return OperationResult.Ok<bool>(true);
     }
 
+    /// <summary>
+    /// Turns a catalog's approval requirement on or off (ADR 0013). Organization administrators only.
+    /// Turning it on leaves existing assets published; turning it off publishes every held asset.
+    /// </summary>
+    /// <param name="catalogId">Catalog.</param>
+    /// <param name="requiresApproval">New setting.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The settings, or Forbidden or NotFound.</returns>
+    public async Task<OperationResult<CatalogApprovalSettings>> SetApprovalAsync(Guid catalogId, bool requiresApproval, CancellationToken cancellationToken)
+    {
+        if (users.User is not { IsOrganizationAdmin: true })
+        {
+            return OperationResult.Fail<CatalogApprovalSettings>(OperationStatus.Forbidden, "Only organization administrators can change approval settings.");
+        }
+
+        var catalog = await store.FindAsync(organization.Id, catalogId, cancellationToken);
+        if (catalog is null)
+        {
+            return OperationResult.Fail<CatalogApprovalSettings>(OperationStatus.NotFound, "Catalog not found.");
+        }
+
+        if (!catalog.SetRequiresApproval(requiresApproval))
+        {
+            return OperationResult.Ok(new CatalogApprovalSettings(requiresApproval, 0));
+        }
+
+        audit.Record(new AuditEntry(AuditActions.CatalogApprovalUpdate, users.User.Subject, organization.Id, catalog.Id,
+            Detail: $"requires_approval={(requiresApproval ? "true" : "false")}"));
+        var published = await store.SaveApprovalSettingAsync(catalog, time.GetUtcNow(), cancellationToken);
+        return OperationResult.Ok(new CatalogApprovalSettings(requiresApproval, published));
+    }
+
     private static CatalogMember ToMember(CatalogMembership membership) =>
-        new(membership.Subject, membership.Role == CatalogRole.Editor ? "editor" : "viewer", membership.GrantedAt);
+        new(membership.Subject, RoleName(membership.Role), membership.GrantedAt);
+
+    /// <summary>API name of a role.</summary>
+    /// <param name="role">Role.</param>
+    /// <returns><c>approver</c>, <c>editor</c> or <c>viewer</c>.</returns>
+    internal static string RoleName(CatalogRole role) => role switch
+    {
+        CatalogRole.Approver => "approver",
+        CatalogRole.Editor => "editor",
+        _ => "viewer",
+    };
 }
