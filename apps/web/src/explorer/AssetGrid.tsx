@@ -270,7 +270,7 @@ function AssetResults({
   }
   if (assets.isError) {
     return (
-      <Alert color="red.9" variant="light" icon={<IconAlertCircle />}>
+      <Alert color="red" variant="light" icon={<IconAlertCircle />}>
         {t("assets.failed")}
       </Alert>
     );

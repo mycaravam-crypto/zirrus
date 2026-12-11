@@ -82,7 +82,7 @@ export function AssetDetail({
       )}
       {asset.isError && (
         <Group justify="space-between" align="flex-start" wrap="nowrap">
-          <Alert color="red.9" variant="light" icon={<IconAlertCircle />}>
+          <Alert color="red" variant="light" icon={<IconAlertCircle />}>
             {t("detail.failed")}
           </Alert>
           <CloseButton onClick={onClose} aria-label={t("detail.close")} />
@@ -180,7 +180,7 @@ export function AssetDetail({
             </Group>
           )}
           {retry.isError && (
-            <Alert color="red.9" variant="light" icon={<IconAlertCircle />}>
+            <Alert color="red" variant="light" icon={<IconAlertCircle />}>
               {t("detail.retryFailed", { reason: retry.error.message })}
             </Alert>
           )}

@@ -89,7 +89,7 @@ export function CategoryNav({
       </Title>
       {categories.isPending && <Skeleton h={32} />}
       {categories.isError && (
-        <Alert color="red.9" variant="light" icon={<IconAlertCircle />} p="xs">
+        <Alert color="red" variant="light" icon={<IconAlertCircle />} p="xs">
           {t("categories.failed")}
         </Alert>
       )}

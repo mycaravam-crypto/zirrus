@@ -57,7 +57,7 @@ export function SaveFeedback({ saved, conflict, error, onReload }: { saved: bool
         </Group>
       )}
       {conflict && (
-        <Alert color="orange.9" variant="light" icon={<IconAlertTriangle />} title={t("metadata.conflictTitle")}>
+        <Alert color="orange" variant="light" icon={<IconAlertTriangle />} title={t("metadata.conflictTitle")}>
           <Stack gap="xs" align="flex-start">
             <Text size="sm">{t("metadata.conflict")}</Text>
             <Button size="xs" variant="default" onClick={onReload}>
@@ -67,7 +67,7 @@ export function SaveFeedback({ saved, conflict, error, onReload }: { saved: bool
         </Alert>
       )}
       {error !== null && !conflict && (
-        <Alert color="red.9" variant="light" icon={<IconAlertCircle />} p="xs">
+        <Alert color="red" variant="light" icon={<IconAlertCircle />} p="xs">
           <Text size="sm">{t("metadata.failed", { reason: error.message })}</Text>
         </Alert>
       )}

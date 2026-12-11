@@ -55,7 +55,7 @@ export function Explorer({ client, onNavigate }: { client: ZirrusClient; onNavig
             </Stack>
           )}
           {catalogs.isError && (
-            <Alert color="red.9" variant="light" icon={<IconAlertCircle />}>
+            <Alert color="red" variant="light" icon={<IconAlertCircle />}>
               {t("catalogs.failed")}
             </Alert>
           )}
