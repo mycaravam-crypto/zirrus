@@ -22,3 +22,6 @@ export const reviewsKey = (catalogId: string, assetId: string) => ["reviews", ca
 
 /** Query key of a catalog's metadata schema. */
 export const schemaKey = (catalogId: string) => ["schema", catalogId] as const;
+
+/** Query key prefix of a catalog's review queue pages. */
+export const reviewQueueKey = (catalogId: string) => ["review-queue", catalogId] as const;

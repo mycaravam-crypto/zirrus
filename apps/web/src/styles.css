@@ -414,3 +414,40 @@ body {
 :root[data-mantine-color-scheme="dark"] .note-warning svg {
   color: var(--mantine-color-orange-4);
 }
+
+/* Change request and review queue (ADR 0013 phase 3) */
+.change-request {
+  background: var(--mantine-color-default-hover);
+}
+
+.change-request-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--mantine-color-grape-9);
+}
+
+:root[data-mantine-color-scheme="dark"] .change-request-icon {
+  color: var(--mantine-color-grape-4);
+}
+
+.review-queue {
+  display: grid;
+  gap: var(--mantine-spacing-sm);
+}
+
+.queue-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+  color: var(--mantine-color-dimmed);
+}
+
+.queue-name {
+  overflow-wrap: anywhere;
+  text-align: left;
+}

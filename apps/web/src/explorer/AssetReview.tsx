@@ -1,11 +1,11 @@
-import { Badge, Button, Group, Modal, Stack, Text, Textarea, Title } from "@mantine/core";
-import { IconAlertCircle, IconAlertTriangle, IconCircleCheck } from "@tabler/icons-react";
+import { Badge, Button, Group, Modal, Paper, Stack, Text, Textarea, Title } from "@mantine/core";
+import { IconAlertCircle, IconAlertTriangle, IconCircleCheck, IconMessage } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import type { AssetDetails, ReviewEntry, ZirrusClient } from "@zirrus/api-client";
+import type { AssetDetails, CurrentUserInfo, ReviewEntry, ZirrusClient } from "@zirrus/api-client";
 import { useId, useState } from "react";
-import { ApiError, csrfToken, decisionsFor, problemTitle, publishedReviewStatuses, type ReviewDecision } from "../api";
+import { ApiError, csrfToken, decisionsFor, problemTitle, publishedReviewStatuses, uploaderOf, type ReviewDecision } from "../api";
 import { t, tryTranslate } from "../i18n";
-import { assetKey, assetsKey, catalogFacetsKey, reviewsKey } from "./keys";
+import { assetKey, assetsKey, catalogFacetsKey, reviewQueueKey, reviewsKey } from "./keys";
 
 /** Badge color per review status; filled shades chosen for AA contrast with white text. */
 const reviewColor: Record<string, string> = {
@@ -16,8 +16,11 @@ const reviewColor: Record<string, string> = {
   "not-required": "gray.7",
 };
 
-/** Decisions that need a reason, entered in a dialog. */
-const needsComment = new Set<ReviewDecision>(["reject", "revoke"]);
+/** A decision, or an editor's resubmission after changes were requested. */
+export type ReviewAction = ReviewDecision | "resubmit";
+
+/** Actions that need a reason, entered in a dialog. */
+const needsComment = new Set<ReviewAction>(["reject", "revoke", "request-changes"]);
 
 const maxComment = 1000;
 
@@ -62,43 +65,33 @@ export function Note({ tone, children }: { tone: "error" | "warning"; children: 
 }
 
 /**
- * Approval section of the detail pane (ADR 0013 phase 2). Approvers and administrators see the
- * decisions valid for the current status; reject and revoke ask for a reason in a dialog. Every
- * decision sends the asset's ETag in If-Match, so a decision on a stale view fails with 412 and the
- * pane reloads. Editors and up see the review history.
+ * Review actions on one asset: approver decisions (POST …/review) and resubmission (POST
+ * …/review/submit). Both send the shown revision in If-Match, so acting on a stale view fails with
+ * 412; the asset is then reloaded and the conflict reported. Actions that need a reason open the
+ * reason dialog first.
  * @param client API client.
  * @param catalogId Catalog of the asset.
  * @param asset Asset at the revision being shown.
- * @param canDecide Whether the user may decide (catalog access admin or approver).
+ * @param onDone Called after a successful action (the review queue announces it).
+ * @returns State and handlers for buttons and the reason dialog.
  */
-export function AssetReview({ client, catalogId, asset, canDecide }: { client: ZirrusClient; catalogId: string; asset: AssetDetails; canDecide: boolean }) {
+export function useReviewActions(client: ZirrusClient, catalogId: string, asset: AssetDetails, onDone?: (action: ReviewAction) => void) {
   const queryClient = useQueryClient();
-  const headingId = useId();
-  const [dialog, setDialog] = useState<ReviewDecision | null>(null);
+  const [dialog, setDialog] = useState<ReviewAction | null>(null);
   const [comment, setComment] = useState("");
   const [commentError, setCommentError] = useState<string | null>(null);
-  const [done, setDone] = useState<ReviewDecision | null>(null);
+  const [done, setDone] = useState<ReviewAction | null>(null);
   const [conflict, setConflict] = useState(false);
 
-  const history = useQuery({
-    queryKey: reviewsKey(catalogId, asset.id),
-    queryFn: async () => {
-      const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets/{assetId}/reviews", {
-        params: { path: { catalogId, assetId: asset.id } },
-      });
-      if (data === undefined) throw new ApiError(response.status, "Could not load the review history");
-      return data;
-    },
-  });
-
-  const decide = useMutation({
-    mutationFn: async (body: { decision: ReviewDecision; comment?: string }) => {
+  const mutation = useMutation({
+    mutationFn: async ({ action, comment }: { action: ReviewAction; comment?: string }) => {
       const token = await csrfToken(client);
-      const { data, error, response } = await client.POST("/api/v1/catalogs/{catalogId}/assets/{assetId}/review", {
-        params: { path: { catalogId, assetId: asset.id }, header: { "If-Match": `"${asset.revision}"` } },
-        headers: { "X-CSRF-TOKEN": token },
-        body,
-      });
+      const params = { path: { catalogId, assetId: asset.id }, header: { "If-Match": `"${asset.revision}"` } };
+      const headers = { "X-CSRF-TOKEN": token };
+      const { data, error, response } =
+        action === "resubmit"
+          ? await client.POST("/api/v1/catalogs/{catalogId}/assets/{assetId}/review/submit", { params, headers })
+          : await client.POST("/api/v1/catalogs/{catalogId}/assets/{assetId}/review", { params, headers, body: { decision: action, comment } });
       if (data === undefined) throw new ApiError(response.status, problemTitle(error, `HTTP ${response.status}`));
       return data;
     },
@@ -106,13 +99,15 @@ export function AssetReview({ client, catalogId, asset, canDecide }: { client: Z
       setDone(null);
       setConflict(false);
     },
-    onSuccess: async (data, body) => {
-      setDone(body.decision);
+    onSuccess: async (data, { action }) => {
+      setDone(action);
       closeDialog();
       queryClient.setQueryData(assetKey(catalogId, asset.id), data);
+      onDone?.(action);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: assetsKey(catalogId) }),
         queryClient.invalidateQueries({ queryKey: catalogFacetsKey(catalogId) }),
+        queryClient.invalidateQueries({ queryKey: reviewQueueKey(catalogId) }),
         queryClient.invalidateQueries({ queryKey: reviewsKey(catalogId, asset.id) }),
       ]);
     },
@@ -123,6 +118,7 @@ export function AssetReview({ client, catalogId, asset, canDecide }: { client: Z
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: assetKey(catalogId, asset.id) }),
           queryClient.invalidateQueries({ queryKey: reviewsKey(catalogId, asset.id) }),
+          queryClient.invalidateQueries({ queryKey: reviewQueueKey(catalogId) }),
         ]);
       }
     },
@@ -134,32 +130,210 @@ export function AssetReview({ client, catalogId, asset, canDecide }: { client: Z
     setCommentError(null);
   }
 
-  const cancel = () => {
-    closeDialog();
-    decide.reset();
+  return {
+    asset,
+    mutation,
+    dialog,
+    comment,
+    commentError,
+    done,
+    conflict,
+    failure: mutation.isError && !conflict ? mutation.error.message : null,
+    choose(action: ReviewAction) {
+      if (needsComment.has(action)) {
+        mutation.reset();
+        setDialog(action);
+      } else {
+        mutation.mutate({ action });
+      }
+    },
+    setComment(value: string) {
+      setComment(value);
+      setCommentError(null);
+    },
+    submitComment() {
+      if (dialog === null) return;
+      const trimmed = comment.trim();
+      if (trimmed === "") {
+        setCommentError(t("review.commentMissing"));
+        return;
+      }
+      mutation.mutate({ action: dialog, comment: trimmed });
+    },
+    cancel() {
+      closeDialog();
+      mutation.reset();
+    },
   };
+}
 
-  const choose = (decision: ReviewDecision) => {
-    if (needsComment.has(decision)) {
-      decide.reset();
-      setDialog(decision);
-    } else {
-      decide.mutate({ decision });
-    }
-  };
+type ReviewActions = ReturnType<typeof useReviewActions>;
 
-  const submitComment = () => {
-    if (dialog === null) return;
-    const trimmed = comment.trim();
-    if (trimmed === "") {
-      setCommentError(t("review.commentMissing"));
-      return;
-    }
-    decide.mutate({ decision: dialog, comment: trimmed });
-  };
+/**
+ * Whether the four-eyes rule blocks the signed-in user from approving this asset: they uploaded it
+ * and the catalog does not allow self-approval. The server enforces the rule too (403).
+ * @param asset Asset details.
+ * @param allowSelfApproval The catalog's setting.
+ * @returns True when Approve should be disabled.
+ */
+export function useSelfApprovalBlocked(asset: AssetDetails, allowSelfApproval: boolean) {
+  const me = useQueryClient().getQueryData<CurrentUserInfo | null>(["me"]);
+  const uploader = uploaderOf(asset);
+  return !allowSelfApproval && me != null && uploader !== undefined && uploader === me.subject;
+}
 
-  const decisions = canDecide && asset.state === "active" ? decisionsFor(asset.reviewStatus) : [];
-  const failure = decide.isError && !conflict ? decide.error.message : null;
+/**
+ * Buttons for the actions valid in the asset's status, the four-eyes explanation, and feedback.
+ * @param review Review actions of the asset.
+ * @param actions Actions to offer.
+ * @param selfBlocked Whether Approve is disabled by the four-eyes rule.
+ * @param showDone Whether to show the success message here (the queue announces it itself).
+ */
+export function DecisionButtons({ review, actions, selfBlocked, showDone = true }: { review: ReviewActions; actions: ReviewAction[]; selfBlocked: boolean; showDone?: boolean }) {
+  const ownUploadId = useId();
+  const busy = review.mutation.isPending;
+  return (
+    <Stack gap="xs">
+      {actions.length > 0 && (
+        <Group gap="sm">
+          {actions.map((action) => {
+            const blocked = action === "approve" && selfBlocked;
+            return (
+              <Button
+                key={action}
+                variant={action === "approve" ? "filled" : "default"}
+                color={action === "approve" ? "teal.9" : undefined}
+                onClick={() => review.choose(action)}
+                loading={busy && review.mutation.variables.action === action}
+                disabled={busy || blocked}
+                aria-describedby={blocked ? ownUploadId : undefined}
+              >
+                {t(`review.${action}`)}
+              </Button>
+            );
+          })}
+        </Group>
+      )}
+      {selfBlocked && actions.includes("approve") && (
+        <Text size="sm" c="dimmed" id={ownUploadId}>
+          {t("review.ownUpload")}
+        </Text>
+      )}
+      {showDone && (
+        <div role="status">
+          {review.done !== null && (
+            <Group gap={6} className="saved-note" wrap="nowrap">
+              <IconCircleCheck size={16} aria-hidden="true" />
+              <Text size="sm">{t(`review.done.${review.done}`)}</Text>
+            </Group>
+          )}
+        </div>
+      )}
+      <div role="alert">
+        {review.conflict && <Note tone="warning">{t("review.conflict")}</Note>}
+        {review.failure !== null && review.dialog === null && <Note tone="error">{t("review.failed", { reason: review.failure })}</Note>}
+      </div>
+      <ReasonDialog review={review} />
+    </Stack>
+  );
+}
+
+/**
+ * Dialog asking for the reason of a reject, revoke or change request. Focus starts in the reason
+ * field and returns to the button that opened it.
+ * @param review Review actions of the asset.
+ */
+function ReasonDialog({ review }: { review: ReviewActions }) {
+  const action = review.dialog;
+  const name = review.asset.fileName;
+  const note = action === null ? undefined : tryTranslate(`review.${action}Note`);
+  return (
+    <Modal
+      opened={action !== null}
+      onClose={review.cancel}
+      title={action === null ? "" : (tryTranslate(`review.${action}Title`, { name }) ?? name)}
+      centered
+      closeButtonProps={{ "aria-label": t("review.cancel") }}
+    >
+      {/* noValidate: the field stays marked required, but the inline message replaces the browser bubble. */}
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          review.submitComment();
+        }}
+      >
+        <Stack gap="sm">
+          {note !== undefined && <Text size="sm">{note}</Text>}
+          <Textarea
+            label={t("review.comment")}
+            description={t("review.commentHint")}
+            required
+            autosize
+            minRows={3}
+            maxLength={maxComment}
+            value={review.comment}
+            error={review.commentError}
+            onChange={(event) => review.setComment(event.currentTarget.value)}
+            data-autofocus
+          />
+          <div role="alert">{review.failure !== null && <Note tone="error">{t("review.failed", { reason: review.failure })}</Note>}</div>
+          <Group justify="flex-end" gap="sm">
+            <Button variant="default" onClick={review.cancel}>
+              {t("review.cancel")}
+            </Button>
+            <Button type="submit" color={action === "request-changes" ? undefined : "red.9"} loading={review.mutation.isPending}>
+              {action === null ? "" : t(`review.${action}`)}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * Approval section of the detail pane (ADR 0013). Editors and up see the status, the history and,
+ * when changes were requested, the approver's reason with a resubmit button. Approvers and
+ * administrators also get the decisions valid for the status.
+ * @param client API client.
+ * @param catalogId Catalog of the asset.
+ * @param asset Asset at the revision being shown.
+ * @param canDecide Whether the user may decide (catalog access admin or approver).
+ * @param allowSelfApproval Whether the catalog lets uploaders approve their own assets.
+ */
+export function AssetReview({
+  client,
+  catalogId,
+  asset,
+  canDecide,
+  allowSelfApproval,
+}: {
+  client: ZirrusClient;
+  catalogId: string;
+  asset: AssetDetails;
+  canDecide: boolean;
+  allowSelfApproval: boolean;
+}) {
+  const headingId = useId();
+  const review = useReviewActions(client, catalogId, asset);
+  const selfBlocked = useSelfApprovalBlocked(asset, allowSelfApproval);
+  const history = useQuery({
+    queryKey: reviewsKey(catalogId, asset.id),
+    queryFn: async () => {
+      const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets/{assetId}/reviews", {
+        params: { path: { catalogId, assetId: asset.id } },
+      });
+      if (data === undefined) throw new ApiError(response.status, "Could not load the review history");
+      return data;
+    },
+  });
+
+  const active = asset.state === "active";
+  const changesRequested = active && asset.reviewStatus === "changes-requested";
+  const actions: ReviewAction[] = canDecide && active ? decisionsFor(asset.reviewStatus) : [];
+  if (changesRequested) actions.push("resubmit");
+  const request = changesRequested ? history.data?.find((entry) => entry.decision === "request-changes") : undefined;
 
   return (
     <Stack gap="sm" component="section" aria-labelledby={headingId}>
@@ -173,87 +347,33 @@ export function AssetReview({ client, catalogId, asset, canDecide }: { client: Z
         </span>
       </Group>
 
-      {canDecide && asset.state === "active" && decisions.length === 0 && (
+      {request !== undefined && (
+        <Paper p="sm" radius="md" className="change-request">
+          <Group gap={8} wrap="nowrap" align="flex-start">
+            <IconMessage size={18} aria-hidden="true" className="change-request-icon" />
+            <Stack gap={2}>
+              <Text size="sm" fw={600}>
+                {t("review.changesRequestedBy", { name: subjectLabel(request.subject) })}
+              </Text>
+              <Text size="sm" className="review-comment">
+                {request.comment ?? ""}
+              </Text>
+              <Text size="sm" c="dimmed">
+                {t("review.resubmitHint")}
+              </Text>
+            </Stack>
+          </Group>
+        </Paper>
+      )}
+
+      {canDecide && active && actions.length === 0 && (
         <Text size="sm" c="dimmed">
           {t("review.noDecisions")}
         </Text>
       )}
-      {decisions.length > 0 && (
-        <Group gap="sm">
-          {decisions.map((decision) => (
-            <Button
-              key={decision}
-              variant={decision === "approve" ? "filled" : "default"}
-              color={decision === "approve" ? "teal.9" : undefined}
-              onClick={() => choose(decision)}
-              loading={decide.isPending && decide.variables.decision === decision}
-              disabled={decide.isPending}
-            >
-              {t(`review.${decision}`)}
-            </Button>
-          ))}
-        </Group>
-      )}
-
-      <div role="status">
-        {done !== null && (
-          <Group gap={6} className="saved-note" wrap="nowrap">
-            <IconCircleCheck size={16} aria-hidden="true" />
-            <Text size="sm">{t(`review.done.${done}`)}</Text>
-          </Group>
-        )}
-      </div>
-      <div role="alert">
-        {conflict && <Note tone="warning">{t("review.conflict")}</Note>}
-        {failure !== null && dialog === null && <Note tone="error">{t("review.failed", { reason: failure })}</Note>}
-      </div>
+      <DecisionButtons review={review} actions={actions} selfBlocked={selfBlocked} />
 
       <ReviewHistory history={history} />
-
-      <Modal
-        opened={dialog !== null}
-        onClose={cancel}
-        title={dialog === "revoke" ? t("review.revokeTitle", { name: asset.fileName }) : t("review.rejectTitle", { name: asset.fileName })}
-        centered
-        closeButtonProps={{ "aria-label": t("review.cancel") }}
-      >
-        {/* noValidate: the field stays marked required, but the inline message replaces the browser bubble. */}
-        <form
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitComment();
-          }}
-        >
-          <Stack gap="sm">
-            {dialog === "revoke" && <Text size="sm">{t("review.revokeNote")}</Text>}
-            <Textarea
-              label={t("review.comment")}
-              description={t("review.commentHint")}
-              required
-              autosize
-              minRows={3}
-              maxLength={maxComment}
-              value={comment}
-              error={commentError}
-              onChange={(event) => {
-                setComment(event.currentTarget.value);
-                setCommentError(null);
-              }}
-              data-autofocus
-            />
-            <div role="alert">{failure !== null && <Note tone="error">{t("review.failed", { reason: failure })}</Note>}</div>
-            <Group justify="flex-end" gap="sm">
-              <Button variant="default" onClick={cancel}>
-                {t("review.cancel")}
-              </Button>
-              <Button type="submit" color="red.9" loading={decide.isPending}>
-                {dialog === "revoke" ? t("review.revoke") : t("review.reject")}
-              </Button>
-            </Group>
-          </Stack>
-        </form>
-      </Modal>
     </Stack>
   );
 }
@@ -284,7 +404,7 @@ function ReviewHistory({ history }: { history: UseQueryResult<ReviewEntry[]> }) 
           {history.data.map((entry) => (
             <li key={`${entry.createdAt}-${entry.decision}`}>
               <Text size="sm">
-                <strong>{decisionLabel(entry.decision)}</strong> {t("review.by", { name: entry.subject === "system" ? t("review.system") : entry.subject })} ·{" "}
+                <strong>{decisionLabel(entry.decision)}</strong> {t("review.by", { name: subjectLabel(entry.subject) })} ·{" "}
                 <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString()}</time>
               </Text>
               {entry.comment && (
@@ -300,9 +420,14 @@ function ReviewHistory({ history }: { history: UseQueryResult<ReviewEntry[]> }) 
   );
 }
 
+/** Reviewer name for display; the system subject is translated. */
+function subjectLabel(subject: string) {
+  return subject === "system" ? t("review.system") : subject;
+}
+
 /**
  * Localized history decision.
- * @param decision Kebab-case decision from the API, e.g. `approval-disabled`.
+ * @param decision Kebab-case decision from the API, e.g. `request-changes`.
  * @returns The label, or the raw value for unknown decisions.
  */
 function decisionLabel(decision: string) {
