@@ -3,15 +3,16 @@ import { IconAlertCircle, IconCheck, IconCopy, IconDownload, IconHourglassHigh, 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AssetDetails, ZirrusClient } from "@zirrus/api-client";
 import { useEffect, useId, useRef } from "react";
-import { ApiError, assetPath, csrfToken, formatBytes, pendingStates, problemTitle } from "../api";
+import { ApiError, assetPath, csrfToken, formatBytes, pendingStates, problemTitle, ratingOf } from "../api";
 import { t } from "../i18n";
 import { stateColor, stateLabel } from "./AssetGrid";
 import { assetKey, assetsKey } from "./keys";
 import { AssetCategories } from "./AssetCategories";
+import { AssetRating } from "./AssetRating";
 import { MetadataEditor } from "./MetadataEditor";
 
 /**
- * Detail pane: preview, file facts, download, retry and the metadata editor.
+ * Detail pane: preview, file facts, download, retry, rating and the metadata editor.
  * @param client API client.
  * @param catalogId Catalog of the asset.
  * @param assetId Asset to show.
@@ -64,6 +65,8 @@ export function AssetDetail({
       await queryClient.invalidateQueries({ queryKey: assetsKey(catalogId) });
     },
   });
+
+  const rating = asset.data === undefined ? undefined : ratingOf(asset.data);
 
   return (
     <Paper component="aside" className="detail" aria-labelledby={headingId} radius="lg" p="lg" shadow="xs">
@@ -175,6 +178,12 @@ export function AssetDetail({
             <Alert color="red.9" variant="light" icon={<IconAlertCircle />}>
               {t("detail.retryFailed", { reason: retry.error.message })}
             </Alert>
+          )}
+          {asset.data.state === "active" && rating !== undefined && (
+            <>
+              <Divider />
+              <AssetRating client={client} catalogId={catalogId} assetId={assetId} rating={rating} />
+            </>
           )}
           <Divider />
           <MetadataEditor client={client} catalogId={catalogId} asset={asset.data} canEdit={canEdit} />
