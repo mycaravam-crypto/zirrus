@@ -1,36 +1,9 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+import { api, expectAccessible, fixture, signIn } from "./support";
 
 // W6 critical journeys (#26) through Caddy, the API, Keycloak, the worker, the renderer and ClamAV.
-// Users and passwords are the test-only ones from deploy/keycloak/zirrus-realm.json.
-const users = { alice: "ci-test-only-alice", erin: "ci-test-only-erin" } as const;
-const fixture = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../tools/ci/fixtures/gradient-640x480.jpg");
+// Users and passwords are the test-only ones from deploy/keycloak/zirrus-realm.json (see support.ts).
 const catalogName = `E2E UI ${Date.now()}`;
-
-async function signIn(page: Page, user: keyof typeof users) {
-  await page.goto("/");
-  await page.getByRole("link", { name: "Sign in" }).click();
-  await page.locator("#username").fill(user);
-  await page.locator("#password").fill(users[user]);
-  await page.locator("#kc-login").click();
-  await expect(page.getByText(/^Signed in as/)).toBeVisible();
-}
-
-/** Zero critical or serious axe-core findings (Q6). */
-async function expectAccessible(page: Page, label: string) {
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  const blocking = results.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
-  expect(blocking.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`), `axe findings on ${label}`).toEqual([]);
-}
-
-async function api(page: Page, method: "POST" | "PUT", url: string, data: unknown) {
-  const token = (await (await page.request.get("/api/v1/antiforgery")).json()) as { token: string };
-  const response = await page.request.fetch(url, { method, data, headers: { "X-CSRF-TOKEN": token.token } });
-  expect(response.ok(), `${method} ${url}: ${response.status()}`).toBeTruthy();
-  return response.json() as Promise<Record<string, unknown>>;
-}
 
 test.describe.configure({ mode: "serial" });
 
