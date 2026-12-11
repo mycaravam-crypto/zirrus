@@ -200,7 +200,9 @@ test("approval: held for review, changes requested, resubmitted, approved, then 
   await openCatalog(vera, catalogName);
   await expect(card(vera, "pier.jpg")).toBeVisible();
 
-  // The history records the whole round trip, newest first.
+  // The history records the whole round trip, newest first. Reload: the editor's page still holds the
+  // history from before the approver's decision in another browser.
+  await openCatalog(erin, catalogName);
   pane = await openAsset(erin, "pier.jpg");
   const history = pane.getByRole("region", { name: "Review history" });
   await expect(history.getByRole("listitem")).toHaveCount(3);
