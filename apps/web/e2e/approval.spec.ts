@@ -31,6 +31,17 @@ async function openAsset(page: Page, fileName: string) {
   return pane;
 }
 
+/**
+ * Turns on a settings switch. The switch is controlled by the saved catalog setting, so it flips only
+ * after the server answers; Playwright's check() expects an immediate change, hence click and wait.
+ */
+async function switchOn(page: Page, name: RegExp) {
+  const toggle = page.getByRole("switch", { name });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click({ force: true }); // the input is visually hidden behind Mantine's track
+  await expect(toggle).toBeChecked();
+}
+
 /** Waits for a modal and its opening transition (overlay and content) before axe measures colors. */
 async function settledDialog(page: Page, name: string) {
   const dialog = page.getByRole("dialog", { name });
@@ -129,7 +140,7 @@ test("approval: held for review, changes requested, resubmitted, approved, then 
   const { alice, erin, ava, vera } = pages;
 
   await openCatalog(alice, catalogName);
-  await alice.getByRole("switch", { name: /Require approval/ }).check({ force: true });
+  await switchOn(alice, /Require approval/);
   await expect(alice.getByText("Approval is now required for new uploads.")).toBeVisible();
   await expect(alice.getByRole("switch", { name: /Uploaders may approve their own images/ })).not.toBeChecked();
   await expectAccessible(alice, "approval settings");
@@ -205,7 +216,7 @@ test("four-eyes: the uploader cannot approve their own image until self-approval
   await expectAccessible(ava, "own upload with approve disabled");
 
   await openCatalog(alice, catalogName);
-  await alice.getByRole("switch", { name: /Uploaders may approve their own images/ }).check({ force: true });
+  await switchOn(alice, /Uploaders may approve their own images/);
   await expect(alice.getByText("Uploaders can now approve their own images.")).toBeVisible();
 
   await openCatalog(ava, catalogName);
