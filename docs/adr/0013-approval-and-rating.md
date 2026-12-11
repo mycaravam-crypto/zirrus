@@ -58,7 +58,7 @@ For ratings:
 - **Who may rate:** any user who can see the asset, viewers included. Because visibility includes review status, unapproved assets cannot collect ratings from viewers.
 - **No revision bump:** a rating does not change `Asset.Revision`, so ratings never cause 412s on metadata edits.
 - **Audit:** `asset.rating_set` and `asset.rating_delete`, with the star value in the detail.
-- **Revoked access:** ratings by users who later lose catalog access remain counted (open question below).
+- **Revoked access:** ratings by users who later lose catalog access remain counted (owner decision, 2026-12-11). Removing a membership does not touch `asset_ratings`.
 - This is distinct from a rating field in catalog metadata, which stays available for a single editorial value.
 
 ### API
@@ -87,12 +87,15 @@ Star widget in the details panel (keyboard operable, WCAG 2.2 AA per Q6), averag
 - A second status field means two conditions in every visibility check; the search authorization tests and the Q1 "no unauthorized result or count" check gain review-status cases.
 - Denormalized aggregates must only change through the rating store; a reconciliation query can recompute them if they ever drift.
 - `Approver` widens the role matrix in [security.md](../architecture/security.md); membership administration and the IdP mapping must offer it.
-- No notifications in the first version: approvers poll the queue.
+- No notifications (owner decision, 2026-12-11): approvers work from the review queue. Notifications stay a phase 4 candidate.
+
+## Resolved questions
+Decided by the repository owner on 2026-12-11:
+- Ratings from users who lose catalog access still count.
+- No notifications for now; approvers use the review queue.
 
 ## Open questions
-- Block self-approval by default (proposed) or allow it?
-- Should ratings from users who lost catalog access still count?
-- Are notifications needed in the first approval release?
+- Self-approval is blocked by default for everyone, administrators included, as proposed. Phase 3 adds the per-catalog `AllowSelfApproval` setting; confirm whether the default should stay blocked.
 
 ## Status
 Proposed. On 2026-12-11 the repository owner asked for this ADR and for implementation to begin; phase 1 (ratings) and phase 2 (approval core) are implemented on that instruction. Acceptance follows the process in the [ADR index](README.md).
