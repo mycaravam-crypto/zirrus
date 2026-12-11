@@ -96,7 +96,7 @@ Decided by the repository owner on 2026-12-11:
 - Self-approval stays blocked by default for everyone, administrators included; an administrator can allow it per catalog with `AllowSelfApproval` (phase 3).
 
 ## Status
-Proposed. On 2026-12-11 the repository owner asked for this ADR and for implementation to begin; phase 1 (ratings), phase 2 (approval core) and the phase 3 backend (request-changes and resubmit, self-approval setting) are implemented on that instruction; the phase 3 review queue UI is in progress. Acceptance follows the process in the [ADR index](README.md).
+Proposed. On 2026-12-11 the repository owner asked for this ADR and for implementation to begin; phases 1–3 (ratings, approval core, review queue, request-changes and resubmit, self-approval setting) and the members tab for granting the approver role are implemented on that instruction and merged (#103, #105). Acceptance follows the process in the [ADR index](README.md).
 
 ### Phase 2 implementation notes
 - API names of review statuses are kebab-case: `not-required`, `pending`, `approved`, `changes-requested`, `rejected`. `changes-requested` exists in the schema but no phase 2 decision produces it (phase 3).
