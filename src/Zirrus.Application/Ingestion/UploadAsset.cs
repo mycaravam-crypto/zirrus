@@ -132,7 +132,7 @@ public sealed class UploadAsset(
         await store.SaveChangesAsync(CancellationToken.None);
 
         var duplicates = await store.FindDuplicatesAsync(catalogId, stored.Sha256, asset.Id, cancellationToken);
-        return OperationResult.Ok(new UploadResult(AssetDetails.From(asset), duplicates));
+        return OperationResult.Ok(new UploadResult(AssetDetails.From(asset, user.Subject), duplicates));
     }
 
     /// <summary>Replays the sniffed header, then the rest of the body, failing once the limit is exceeded.</summary>

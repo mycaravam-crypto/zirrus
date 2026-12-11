@@ -3,7 +3,7 @@ import { IconAlertCircle, IconCategory, IconLayoutGrid, IconPlus } from "@tabler
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CategoryDetails, ZirrusClient } from "@zirrus/api-client";
 import { useId, useState, type ReactNode } from "react";
-import { ApiError, csrfToken, problemTitle } from "../api";
+import { ApiError, csrfToken, problemTitle, ratingQuery } from "../api";
 import { t } from "../i18n";
 import { categoriesKey, facetsKey } from "./keys";
 
@@ -13,6 +13,8 @@ import { categoriesKey, facetsKey } from "./keys";
  * @param client API client.
  * @param catalogId Catalog whose categories are shown.
  * @param search Current search term ("" for none); the counts follow it.
+ * @param minRating Minimum average rating filter, or null; the counts follow it.
+ * @param reviewStatus Review status filter (editors and up), or null; the counts follow it.
  * @param selected Category used as a filter, or null for all assets.
  * @param onSelect Called with a category ID, or null for all assets.
  * @param canAdminister Whether the user may create categories (organization administrators).
@@ -21,6 +23,8 @@ export function CategoryNav({
   client,
   catalogId,
   search,
+  minRating,
+  reviewStatus,
   selected,
   onSelect,
   canAdminister,
@@ -28,16 +32,19 @@ export function CategoryNav({
   client: ZirrusClient;
   catalogId: string;
   search: string;
+  minRating: number | null;
+  reviewStatus: string | null;
   selected: string | null;
   onSelect: (categoryId: string | null) => void;
   canAdminister: boolean;
 }) {
   const categories = useCategories(client, catalogId);
   const facets = useQuery({
-    queryKey: facetsKey(catalogId, search),
+    queryKey: facetsKey(catalogId, search, minRating, reviewStatus),
     queryFn: async () => {
+      const query = { q: search || undefined, minRating: ratingQuery(minRating).minRating, reviewStatus: reviewStatus ?? undefined };
       const { data, response } = await client.GET("/api/v1/catalogs/{catalogId}/assets/facets", {
-        params: { path: { catalogId }, query: { q: search || undefined } },
+        params: { path: { catalogId }, query },
       });
       if (data === undefined) throw new ApiError(response.status, "Could not load counts");
       return data;
@@ -82,7 +89,7 @@ export function CategoryNav({
       </Title>
       {categories.isPending && <Skeleton h={32} />}
       {categories.isError && (
-        <Alert color="red.9" variant="light" icon={<IconAlertCircle />} p="xs">
+        <Alert color="red" variant="light" icon={<IconAlertCircle />} p="xs">
           {t("categories.failed")}
         </Alert>
       )}

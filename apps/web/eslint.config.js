@@ -11,6 +11,17 @@ export default tseslint.config(
     files: ["**/*.{ts,tsx}"],
     languageOptions: { globals: globals.browser },
     plugins: { "react-hooks": reactHooks },
-    rules: reactHooks.configs.recommended.rules,
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+      // A shade-suffixed color ("red.9") turns Mantine's light Alert into a solid fill with unreadable
+      // text; use the plain color ("red"), which keeps the light tint (WCAG AA in both color schemes).
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXOpeningElement[name.name='Alert'] > JSXAttribute[name.name='color'] > Literal[value=/\\./]",
+          message: "Use a plain color on Alert (e.g. \"red\"), not a shade like \"red.9\".",
+        },
+      ],
+    },
   },
 );

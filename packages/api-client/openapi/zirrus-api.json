@@ -605,6 +605,88 @@
         }
       }
     },
+    "/api/v1/catalogs/{catalogId}/review-queue": {
+      "get": {
+        "tags": [
+          "Catalogs"
+        ],
+        "summary": "List assets waiting for review, longest waiting first (editors)",
+        "description": "Cursor pagination as for the asset list; limit 1–200, default 50.",
+        "operationId": "GetReviewQueue",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalogs/{catalogId}/categories/{categoryId}/name": {
       "put": {
         "tags": [
@@ -853,6 +935,134 @@
         }
       }
     },
+    "/api/v1/catalogs/{catalogId}": {
+      "patch": {
+        "tags": [
+          "Catalogs"
+        ],
+        "summary": "Change catalog settings (organization administrators only)",
+        "description": "requiresApproval: newly activated assets wait for an approver before viewers see them; turning it off approves every held asset and reports how many were published. allowSelfApproval: uploaders may approve their own assets (off by default). Omitted fields are unchanged.",
+        "operationId": "UpdateCatalog",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCatalogRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogApprovalSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalogs/{catalogId}/members": {
+      "get": {
+        "tags": [
+          "Catalogs"
+        ],
+        "summary": "List a catalog's members and their roles (organization administrators only)",
+        "operationId": "ListCatalogMembers",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CatalogMember"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalogs/{catalogId}/members/{subject}": {
       "put": {
         "tags": [
@@ -989,8 +1199,8 @@
         "tags": [
           "Assets"
         ],
-        "summary": "List a catalog's assets, newest first (viewers see active assets only)",
-        "description": "Cursor pagination: pass nextCursor from the previous page; limit 1–200, default 50. Optional q, categoryId and metadata (JSON object containment) filters; filtered results contain active assets only.",
+        "summary": "List a catalog's assets, newest first or by rating (viewers see active assets only)",
+        "description": "Cursor pagination: pass nextCursor from the previous page with the same sort; limit 1–200, default 50. Optional q, categoryId, metadata (JSON object containment) and minRating (1–5, average stars) and reviewStatus filters; filtered results contain active assets only, and viewers only ever see published assets (not-required or approved). sort is newest (default) or rating (highest average first, unrated last).",
         "operationId": "ListAssets",
         "parameters": [
           {
@@ -1038,6 +1248,32 @@
           },
           {
             "name": "metadata",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "minRating",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reviewStatus",
             "in": "query",
             "schema": {
               "type": "string"
@@ -1175,7 +1411,7 @@
           "Assets"
         ],
         "summary": "Count matching active assets, in total and per category",
-        "description": "Takes the same q, categoryId and metadata filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.",
+        "description": "Takes the same q, categoryId, metadata, minRating and reviewStatus filters as the list. Counts only active assets the caller may list; at most 50 category facets, largest first.",
         "operationId": "GetAssetFacets",
         "parameters": [
           {
@@ -1204,6 +1440,25 @@
           },
           {
             "name": "metadata",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "minRating",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "reviewStatus",
             "in": "query",
             "schema": {
               "type": "string"
@@ -1657,6 +1912,409 @@
         }
       }
     },
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/review": {
+      "post": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Approve, reject, request changes, revoke or reopen an asset (approvers and administrators)",
+        "description": "approve: pending → approved; reject: pending → rejected; request-changes: pending → changes-requested; revoke: approved or not-required → pending; reopen: rejected → pending. Reject, request-changes and revoke need a comment. Unless the catalog allows self-approval, nobody may approve an asset they uploaded. Send the ETag from GET in If-Match; a stale ETag returns 412.",
+        "operationId": "ReviewAsset",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/review/submit": {
+      "post": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Resubmit an asset for review after changes were requested (editors)",
+        "description": "changes-requested → pending. Send the ETag from GET in If-Match; a stale ETag returns 412.",
+        "operationId": "ResubmitAsset",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/reviews": {
+      "get": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Read an asset's review history, newest first (editors)",
+        "operationId": "ListAssetReviews",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReviewEntry"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalogs/{catalogId}/assets/{assetId}/rating": {
+      "put": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Set your rating of an active asset (1–5 stars)",
+        "description": "Anyone who can see the asset may rate it, viewers included. One rating per user; setting it again replaces it. Does not change the asset's ETag.",
+        "operationId": "RateAsset",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Remove your rating of an active asset",
+        "operationId": "ClearAssetRating",
+        "parameters": [
+          {
+            "name": "catalogId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/catalogs/{catalogId}/assets/{assetId}/metadata": {
       "put": {
         "tags": [
@@ -1792,7 +2450,10 @@
           "metadata",
           "revision",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "rating",
+          "reviewStatus",
+          "uploadedByYou"
         ],
         "type": "object",
         "properties": {
@@ -1864,6 +2525,18 @@
             "type": "string",
             "description": "Last change (UTC).",
             "format": "date-time"
+          },
+          "rating": {
+            "description": "Rating summary, including the caller's own rating.",
+            "$ref": "#/components/schemas/RatingSummary"
+          },
+          "reviewStatus": {
+            "type": "string",
+            "description": "Review status (ADR 0013): `not-required`, `pending`, `approved`, `changes-requested` or `rejected`."
+          },
+          "uploadedByYou": {
+            "type": "boolean",
+            "description": "The caller uploaded the asset, so the four-eyes rule stops them approving it unless the catalog allows self-approval. The uploader's identity is not exposed."
           }
         },
         "description": "Asset as returned by the API."
@@ -1916,7 +2589,7 @@
             "description": "Opaque cursor for the next page, or null at the end."
           }
         },
-        "description": "One page of a catalog's assets, newest first."
+        "description": "One page of a catalog's assets."
       },
       "AssetSummary": {
         "required": [
@@ -1927,7 +2600,9 @@
           "state",
           "statusReason",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "rating",
+          "reviewStatus"
         ],
         "type": "object",
         "properties": {
@@ -1974,9 +2649,45 @@
             "type": "string",
             "description": "Last change (UTC).",
             "format": "date-time"
+          },
+          "rating": {
+            "description": "Rating summary; the caller's own rating (mine) is always null in lists.",
+            "$ref": "#/components/schemas/RatingSummary"
+          },
+          "reviewStatus": {
+            "type": "string",
+            "description": "Review status, as in AssetDetails."
           }
         },
         "description": "An asset in a list (grid view)."
+      },
+      "CatalogApprovalSettings": {
+        "required": [
+          "requiresApproval",
+          "allowSelfApproval",
+          "publishedAssets"
+        ],
+        "type": "object",
+        "properties": {
+          "requiresApproval": {
+            "type": "boolean",
+            "description": "New assets wait for an approver."
+          },
+          "allowSelfApproval": {
+            "type": "boolean",
+            "description": "Uploaders may approve their own assets."
+          },
+          "publishedAssets": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Held assets published because approval was turned off.",
+            "format": "int32"
+          }
+        },
+        "description": "A catalog's approval settings after a change."
       },
       "CatalogMember": {
         "required": [
@@ -1992,7 +2703,7 @@
           },
           "role": {
             "type": "string",
-            "description": "Role name: `editor` or `viewer`."
+            "description": "Role name: `approver`, `editor` or `viewer`."
           },
           "grantedAt": {
             "type": "string",
@@ -2027,7 +2738,17 @@
           },
           "access": {
             "type": "string",
-            "description": "The caller's access: `admin`, `editor` or `viewer`."
+            "description": "The caller's access: `admin`, `approver`, `editor` or `viewer`."
+          },
+          "requiresApproval": {
+            "type": "boolean",
+            "description": "New assets wait for an approver before viewers see them (ADR 0013).",
+            "default": false
+          },
+          "allowSelfApproval": {
+            "type": "boolean",
+            "description": "Uploaders may approve their own assets (ADR 0013).",
+            "default": false
           }
         },
         "description": "Read model returned by catalog queries."
@@ -2261,6 +2982,64 @@
           }
         }
       },
+      "RatingRequest": {
+        "required": [
+          "stars"
+        ],
+        "type": "object",
+        "properties": {
+          "stars": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Stars, 1–5.",
+            "format": "int32"
+          }
+        },
+        "description": "Body of `PUT …/rating`."
+      },
+      "RatingSummary": {
+        "required": [
+          "count",
+          "average",
+          "mine"
+        ],
+        "type": "object",
+        "properties": {
+          "count": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Number of ratings.",
+            "format": "int32"
+          },
+          "average": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "description": "Average stars rounded to three decimals, or null when unrated.",
+            "format": "double"
+          },
+          "mine": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "The caller's own stars, or null (always null in lists).",
+            "format": "int32"
+          }
+        },
+        "description": "Per-user ratings of an asset (ADR 0013)."
+      },
       "RenameCategoryRequest": {
         "required": [
           "name"
@@ -2273,6 +3052,68 @@
           }
         },
         "description": "Request to rename a category."
+      },
+      "ReviewEntry": {
+        "required": [
+          "decision",
+          "from",
+          "to",
+          "subject",
+          "comment",
+          "createdAt"
+        ],
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "Decision, e.g. `approve`."
+          },
+          "from": {
+            "type": "string",
+            "description": "Review status before."
+          },
+          "to": {
+            "type": "string",
+            "description": "Review status after."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Reviewer, or `system`."
+          },
+          "comment": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Comment, if any."
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "When the decision was made (UTC).",
+            "format": "date-time"
+          }
+        },
+        "description": "One entry of an asset's review history as returned by the API."
+      },
+      "ReviewRequest": {
+        "required": [
+          "decision"
+        ],
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "`approve`, `reject`, `request-changes`, `revoke` or `reopen`."
+          },
+          "comment": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Reviewer's comment; required to reject, request changes or revoke, at most 1000 characters."
+          }
+        },
+        "description": "Body of `POST …/review`."
       },
       "SchemaDetails": {
         "required": [
@@ -2308,10 +3149,30 @@
         "properties": {
           "role": {
             "type": "string",
-            "description": "Role: `editor` or `viewer`."
+            "description": "Role: `approver`, `editor` or `viewer`."
           }
         },
         "description": "Request to grant or change a catalog role."
+      },
+      "UpdateCatalogRequest": {
+        "type": "object",
+        "properties": {
+          "requiresApproval": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "New assets wait for an approver (ADR 0013); null leaves it unchanged."
+          },
+          "allowSelfApproval": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "Uploaders may approve their own assets; null leaves it unchanged."
+          }
+        },
+        "description": "Request to change catalog settings."
       },
       "UploadResult": {
         "required": [

@@ -214,12 +214,12 @@ function Form({
           </Group>
         ))}
         {invalid !== undefined && (
-          <Alert color="red.9" variant="light" icon={<IconAlertCircle />} p="xs">
+          <Alert color="red" variant="light" icon={<IconAlertCircle />} p="xs">
             <Text size="sm">{t("metadata.invalidKey")}</Text>
           </Alert>
         )}
         {duplicate !== undefined && (
-          <Alert color="red.9" variant="light" icon={<IconAlertCircle />} p="xs">
+          <Alert color="red" variant="light" icon={<IconAlertCircle />} p="xs">
             <Text size="sm">{t("metadata.duplicateKey", { key: duplicate })}</Text>
           </Alert>
         )}

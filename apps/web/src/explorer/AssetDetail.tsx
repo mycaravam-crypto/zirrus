@@ -3,19 +3,23 @@ import { IconAlertCircle, IconCheck, IconCopy, IconDownload, IconHourglassHigh, 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AssetDetails, ZirrusClient } from "@zirrus/api-client";
 import { useEffect, useId, useRef } from "react";
-import { ApiError, assetPath, csrfToken, formatBytes, pendingStates, problemTitle } from "../api";
+import { ApiError, assetPath, csrfToken, formatBytes, pendingStates, problemTitle, ratingOf } from "../api";
 import { t } from "../i18n";
 import { stateColor, stateLabel } from "./AssetGrid";
 import { assetKey, assetsKey } from "./keys";
 import { AssetCategories } from "./AssetCategories";
+import { AssetRating } from "./AssetRating";
+import { AssetReview, ReviewBadge } from "./AssetReview";
 import { MetadataEditor } from "./MetadataEditor";
 
 /**
- * Detail pane: preview, file facts, download, retry and the metadata editor.
+ * Detail pane: preview, file facts, download, retry, rating and the metadata editor.
  * @param client API client.
  * @param catalogId Catalog of the asset.
  * @param assetId Asset to show.
- * @param canEdit Whether the user may retry and edit (editor or administrator).
+ * @param canEdit Whether the user may retry and edit (editor, approver or administrator).
+ * @param canDecide Whether the user may approve or reject (approver or administrator).
+ * @param allowSelfApproval Whether the catalog lets uploaders approve their own assets.
  * @param onClose Called when the user closes the pane.
  */
 export function AssetDetail({
@@ -23,12 +27,16 @@ export function AssetDetail({
   catalogId,
   assetId,
   canEdit,
+  canDecide,
+  allowSelfApproval,
   onClose,
 }: {
   client: ZirrusClient;
   catalogId: string;
   assetId: string;
   canEdit: boolean;
+  canDecide: boolean;
+  allowSelfApproval: boolean;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -77,7 +85,7 @@ export function AssetDetail({
       )}
       {asset.isError && (
         <Group justify="space-between" align="flex-start" wrap="nowrap">
-          <Alert color="red.9" variant="light" icon={<IconAlertCircle />}>
+          <Alert color="red" variant="light" icon={<IconAlertCircle />}>
             {t("detail.failed")}
           </Alert>
           <CloseButton onClick={onClose} aria-label={t("detail.close")} />
@@ -113,9 +121,12 @@ export function AssetDetail({
           <dl className="facts">
             <dt>{t("detail.state")}</dt>
             <dd>
-              <Badge variant="filled" color={stateColor[asset.data.state] ?? "gray.8"}>
-                {stateLabel(asset.data.state)}
-              </Badge>
+              <Group gap={6}>
+                <Badge variant="filled" color={stateColor[asset.data.state] ?? "gray.8"}>
+                  {stateLabel(asset.data.state)}
+                </Badge>
+                {asset.data.state === "active" && <ReviewBadge status={asset.data.reviewStatus} size="md" />}
+              </Group>
             </dd>
             {asset.data.statusReason && (
               <>
@@ -172,9 +183,21 @@ export function AssetDetail({
             </Group>
           )}
           {retry.isError && (
-            <Alert color="red.9" variant="light" icon={<IconAlertCircle />}>
+            <Alert color="red" variant="light" icon={<IconAlertCircle />}>
               {t("detail.retryFailed", { reason: retry.error.message })}
             </Alert>
+          )}
+          {asset.data.state === "active" && (
+            <>
+              <Divider />
+              <AssetRating client={client} catalogId={catalogId} assetId={assetId} rating={ratingOf(asset.data)} />
+            </>
+          )}
+          {canEdit && (
+            <>
+              <Divider />
+              <AssetReview client={client} catalogId={catalogId} asset={asset.data} canDecide={canDecide} allowSelfApproval={allowSelfApproval} />
+            </>
           )}
           <Divider />
           <MetadataEditor client={client} catalogId={catalogId} asset={asset.data} canEdit={canEdit} />
