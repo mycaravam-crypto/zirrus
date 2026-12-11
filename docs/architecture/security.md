@@ -7,16 +7,18 @@ Single organization MVP, catalog-scoped membership; organization ID retained for
 - **Login:** OIDC authorization code + PKCE through the ASP.NET Core OpenID Connect handler; a server-side session in a Secure, HttpOnly, SameSite cookie (cookie authentication handler). Rotate the session at login; logout invalidates it.
 - **CSRF:** ASP.NET Core antiforgery tokens plus origin checks on unsafe methods.
 - **Provider:** Keycloak candidate; no local passwords unless an ADR changes this.
-- **Authorization:** deny by default, using ASP.NET Core policy-based authorization at use-case and query boundaries. Admin role is organization-scoped; editor/viewer are catalog-scoped. Service identities have least privilege. Browser role assertions are never trusted.
+- **Authorization:** deny by default, using ASP.NET Core policy-based authorization at use-case and query boundaries. Admin role is organization-scoped; approver/editor/viewer are catalog-scoped (approver: ADR 0013). Service identities have least privilege. Browser role assertions are never trusted.
 
-| Action | Admin | Editor (granted catalog) | Viewer (granted catalog) |
-|---|---|---|---|
-| Manage catalogs/categories/role assignments | Yes | No | No |
-| Read active asset, preview, search | Yes | Yes | Yes |
-| Upload/edit/assign categories/delete/retry | Yes | Yes | No |
-| Read audit | Yes | No | No |
+| Action | Admin | Approver (granted catalog) | Editor (granted catalog) | Viewer (granted catalog) |
+|---|---|---|---|---|
+| Manage catalogs/categories/role assignments, approval and self-approval settings | Yes | No | No | No |
+| Read published asset (active; approved or not under review), preview, search, rate | Yes | Yes | Yes | Yes |
+| Read assets held for review, review history and queue | Yes | Yes | Yes | No |
+| Upload/edit/assign categories/delete/retry, resubmit after changes were requested | Yes | Yes | Yes | No |
+| Approve/reject/request changes/revoke/reopen (approving one's own upload only where the catalog allows self-approval) | Yes | Yes | No | No |
+| Read audit | Yes | No | No | No |
 
-All ungranted catalogs are denied except for the organization administrator. Test direct ID, search/counts, download/range and rendition access; use scoped database queries and composite keys. Never disclose existence through errors or timing where practical.
+All ungranted catalogs are denied except for the organization administrator. Test direct ID, search/counts, download/range and rendition access, for other catalogs and for assets held for review; use scoped database queries and composite keys. Never disclose existence through errors or timing where practical.
 
 ## Threats and controls
 | Threat | Control | Verification |

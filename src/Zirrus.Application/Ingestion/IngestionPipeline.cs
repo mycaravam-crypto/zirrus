@@ -155,7 +155,10 @@ public sealed class IngestionPipeline(
             asset.SetEmbeddedMetadata(embedded, now);
         }
 
-        asset.Activate(now);
+        // Read just before activation. If an administrator turns approval off in the moment between this read
+        // and the commit, the asset stays pending in a catalog without approval; approvers can still approve
+        // it (ADR 0013, consequences).
+        asset.Activate(now, await store.RequiresApprovalAsync(asset.CatalogId, cancellationToken));
         return await CompleteAsync(job, cancellationToken);
     }
 

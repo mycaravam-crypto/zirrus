@@ -15,27 +15,57 @@ internal sealed class AssetStore(ZirrusDbContext db) : IAssetStore
         db.Assets.SingleOrDefaultAsync(a => a.CatalogId == catalogId && a.Id == assetId, cancellationToken);
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<AssetSummary>> ListAsync(Guid catalogId, bool activeOnly, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null)
+    public async Task<IReadOnlyList<AssetListRow>> ListAsync(Guid catalogId, AssetScope scope, AssetListPosition? after, int limit, CancellationToken cancellationToken, AssetSearchFilter? filter = null, AssetSort sort = AssetSort.Newest)
     {
-        var query = Scoped(catalogId, activeOnly, filter);
-        if (after is { } position)
+        var query = Scoped(catalogId, scope, filter);
+        IOrderedQueryable<Asset> ordered;
+        if (sort == AssetSort.Rating)
         {
-            // Keyset pagination on (created_at, id), newest first; stable while new uploads arrive.
-            query = query.Where(a => a.CreatedAt < position.CreatedAt || (a.CreatedAt == position.CreatedAt && a.Id.CompareTo(position.Id) < 0));
+            // Keyset pagination on (rating_average, created_at, id), all descending; unrated assets store 0
+            // and sort last. The order matches ix_assets_catalog_id_rating_average.
+            if (after is { RatingAverage: { } average } position)
+            {
+                query = query.Where(a => a.RatingAverage < average
+                    || (a.RatingAverage == average && (a.CreatedAt < position.CreatedAt || (a.CreatedAt == position.CreatedAt && a.Id.CompareTo(position.Id) < 0))));
+            }
+
+            ordered = query.OrderByDescending(a => a.RatingAverage).ThenByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id);
+        }
+        else
+        {
+            if (after is { } position)
+            {
+                // Keyset pagination on (created_at, id), newest first; stable while new uploads arrive.
+                query = query.Where(a => a.CreatedAt < position.CreatedAt || (a.CreatedAt == position.CreatedAt && a.Id.CompareTo(position.Id) < 0));
+            }
+
+            ordered = query.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id);
         }
 
-        var rows = await query.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Take(limit)
-            .Select(a => new { a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State, a.StatusReason, a.CreatedAt, a.UpdatedAt })
+        var rows = await ordered.Take(limit)
+            .Select(a => new { a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State, a.StatusReason, a.CreatedAt, a.UpdatedAt, a.RatingCount, a.RatingSum, a.RatingAverage, a.ReviewStatus })
             .ToListAsync(cancellationToken);
-        return rows.Select(a => new AssetSummary(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt)).ToList();
+        return rows.Select(a => new AssetListRow(
+            new AssetSummary(a.Id, a.FileName, a.MediaType, a.SizeBytes, a.State.ToString().ToLowerInvariant(), a.StatusReason, a.CreatedAt, a.UpdatedAt,
+                RatingSummary.From(a.RatingCount, a.RatingSum), ReviewStatusNames.Of(a.ReviewStatus)),
+            new AssetListPosition(a.CreatedAt, a.Id, sort == AssetSort.Rating ? a.RatingAverage : null))).ToList();
     }
 
     /// <inheritdoc />
-    public async Task<AssetFacets> FacetsAsync(Guid catalogId, AssetSearchFilter filter, CancellationToken cancellationToken)
+    public async Task<int?> FindRatingAsync(Guid assetId, string subject, CancellationToken cancellationToken)
     {
-        // Same scope as the result list (catalog, active only, filters), so counts never include assets
+        var stars = await db.Database.SqlQuery<short>($"""
+            SELECT stars AS "Value" FROM asset_ratings WHERE asset_id = {assetId} AND subject = {subject}
+            """).ToListAsync(cancellationToken);
+        return stars.Count == 0 ? null : stars[0];
+    }
+
+    /// <inheritdoc />
+    public async Task<AssetFacets> FacetsAsync(Guid catalogId, AssetScope scope, AssetSearchFilter filter, CancellationToken cancellationToken)
+    {
+        // Same scope as the result list (catalog, caller's scope, filters), so counts never include assets
         // the caller could not page to.
-        var matching = Scoped(catalogId, activeOnly: true, filter);
+        var matching = Scoped(catalogId, scope, filter);
         var total = await matching.CountAsync(cancellationToken);
         var counts = await db.AssetCategories.AsNoTracking()
             .Where(c => c.CatalogId == catalogId && matching.Any(a => a.Id == c.AssetId))
@@ -53,17 +83,28 @@ internal sealed class AssetStore(ZirrusDbContext db) : IAssetStore
         return new AssetFacets(total, categories);
     }
 
-    /// <summary>Assets of one catalog visible in lists: never deleting or deleted; filters as given.</summary>
+    /// <summary>Assets of one catalog visible in lists: never deleting or deleted; scope and filters as given.</summary>
     /// <param name="catalogId">Catalog.</param>
-    /// <param name="activeOnly">Only active assets (viewers and every filtered search).</param>
+    /// <param name="scope">Published (viewers), active (editors' searches) or all.</param>
     /// <param name="filter">Optional search criteria.</param>
     /// <returns>The composable query.</returns>
-    private IQueryable<Asset> Scoped(Guid catalogId, bool activeOnly, AssetSearchFilter? filter)
+    private IQueryable<Asset> Scoped(Guid catalogId, AssetScope scope, AssetSearchFilter? filter)
     {
         var query = db.Assets.AsNoTracking().Where(a => a.CatalogId == catalogId && a.State != AssetState.Deleting && a.State != AssetState.Deleted);
-        if (activeOnly)
+        if (scope != AssetScope.All)
         {
             query = query.Where(a => a.State == AssetState.Active);
+        }
+
+        if (scope == AssetScope.Published)
+        {
+            // ADR 0013: viewers never see assets held back by review, in results or counts.
+            query = query.Where(a => a.ReviewStatus == ReviewStatus.NotRequired || a.ReviewStatus == ReviewStatus.Approved);
+        }
+
+        if (filter?.ReviewStatus is { } review)
+        {
+            query = query.Where(a => a.ReviewStatus == review);
         }
 
         if (filter?.Text is { Length: > 0 } text)
@@ -92,6 +133,13 @@ internal sealed class AssetStore(ZirrusDbContext db) : IAssetStore
         if (filter?.MetadataJson is { } json)
         {
             query = query.Where(a => EF.Functions.JsonContains(a.Metadata, json));
+        }
+
+        if (filter?.MinRating is { } minRating)
+        {
+            // Unrated assets store an average of 0, so they never match.
+            decimal minimum = minRating;
+            query = query.Where(a => a.RatingAverage >= minimum);
         }
 
         return query;

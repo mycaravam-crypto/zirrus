@@ -94,7 +94,7 @@ export function App({ client }: { client: ZirrusClient }) {
       )}
       {me.isError && (
         <AppShell.Main>
-          <Alert color="red.9" variant="light" icon={<IconAlertCircle />} maw={560} mx="auto" mt="xl" title={t("app.unreachable")}>
+          <Alert color="red" variant="light" icon={<IconAlertCircle />} maw={560} mx="auto" mt="xl" title={t("app.unreachable")}>
             {t("app.unreachableHint")}
           </Alert>
         </AppShell.Main>

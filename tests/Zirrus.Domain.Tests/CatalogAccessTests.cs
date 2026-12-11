@@ -97,6 +97,7 @@ public sealed class CatalogAccessTests
 
         var changed = await administration.SetMemberAsync(_archive.Id, Outsider.Subject, CatalogRole.Editor, CancellationToken.None);
         Assert.Equal("editor", changed.Value!.Role);
+        Assert.Contains((Outsider.Subject, "editor"), (await administration.ListMembersAsync(_archive.Id, CancellationToken.None)).Value!.Select(m => (m.Subject, m.Role)));
 
         Assert.Equal(OperationStatus.Ok, (await administration.RemoveMemberAsync(_archive.Id, Outsider.Subject, CancellationToken.None)).Status);
         Assert.Empty(await List(Outsider));
@@ -111,6 +112,8 @@ public sealed class CatalogAccessTests
         Assert.Equal(OperationStatus.NotFound, (await Admin_(Admin).SetMemberAsync(Guid.NewGuid(), "x", CatalogRole.Viewer, CancellationToken.None)).Status);
         Assert.Equal(OperationStatus.Invalid, (await Admin_(Admin).SetMemberAsync(_press.Id, " padded ", CatalogRole.Viewer, CancellationToken.None)).Status);
         Assert.Equal(OperationStatus.Invalid, (await Admin_(Admin).SetMemberAsync(_press.Id, Editor.Subject, (CatalogRole)42, CancellationToken.None)).Status);
+        Assert.Equal(OperationStatus.Forbidden, (await Admin_(Editor).ListMembersAsync(_press.Id, CancellationToken.None)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Admin_(Admin).ListMembersAsync(Guid.NewGuid(), CancellationToken.None)).Status);
     }
 
     [Fact]
@@ -233,6 +236,61 @@ public sealed class CatalogAccessTests
     }
 
     [Fact]
+    public async Task Approval_settings_are_admin_only_and_unknown_catalogs_are_not_found()
+    {
+        Assert.Equal(OperationStatus.Forbidden, (await Admin_(Editor).SetApprovalAsync(_press.Id, true, null, Ct)).Status);
+        Assert.Equal(OperationStatus.Forbidden, (await Admin_(null).SetApprovalAsync(_press.Id, null, true, Ct)).Status);
+        Assert.Equal(OperationStatus.NotFound, (await Admin_(Admin).SetApprovalAsync(Guid.NewGuid(), true, null, Ct)).Status);
+        Assert.Equal((0, false, false), (_catalogs.ApprovalSaves, _press.RequiresApproval, _press.AllowSelfApproval));
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Fact]
+    public async Task An_unchanged_or_empty_approval_setting_saves_and_audits_nothing()
+    {
+        var unchanged = await Admin_(Admin).SetApprovalAsync(_press.Id, false, false, Ct);
+        Assert.Equal((false, false, 0), (unchanged.Value!.RequiresApproval, unchanged.Value.AllowSelfApproval, unchanged.Value.PublishedAssets));
+        Assert.Equal(OperationStatus.Ok, (await Admin_(Admin).SetApprovalAsync(_press.Id, null, null, Ct)).Status);
+        Assert.Equal(0, _catalogs.ApprovalSaves);
+        Assert.Empty(_audit.Entries);
+    }
+
+    [Fact]
+    public async Task Turning_approval_off_reports_the_published_assets_and_each_change_is_audited()
+    {
+        _catalogs.HeldAssets = 3;
+        var on = await Admin_(Admin).SetApprovalAsync(_press.Id, true, null, Ct);
+        Assert.Equal((true, 0), (on.Value!.RequiresApproval, on.Value.PublishedAssets));
+
+        var off = await Admin_(Admin).SetApprovalAsync(_press.Id, false, null, Ct);
+        Assert.Equal((false, 3), (off.Value!.RequiresApproval, off.Value.PublishedAssets));
+        Assert.Equal(2, _catalogs.ApprovalSaves);
+        Assert.Equal(["requires_approval=true", "requires_approval=false"], _audit.Entries.Select(e => e.Detail));
+        Assert.All(_audit.Entries, e => Assert.Equal((Application.Audit.AuditActions.CatalogApprovalUpdate, _press.Id), (e.Action, e.CatalogId!.Value)));
+    }
+
+    [Fact]
+    public async Task Self_approval_changes_alone_publish_nothing_and_are_audited_separately()
+    {
+        _catalogs.HeldAssets = 3;
+        var allowed = await Admin_(Admin).SetApprovalAsync(_press.Id, null, true, Ct);
+        Assert.Equal((false, true, 0), (allowed.Value!.RequiresApproval, allowed.Value.AllowSelfApproval, allowed.Value.PublishedAssets));
+        Assert.True(_press.AllowSelfApproval);
+
+        var both = await Admin_(Admin).SetApprovalAsync(_press.Id, true, false, Ct);
+        Assert.Equal((true, false), (both.Value!.RequiresApproval, both.Value.AllowSelfApproval));
+        Assert.Equal(
+            [
+                (Application.Audit.AuditActions.CatalogSelfApprovalUpdate, "allow_self_approval=true"),
+                (Application.Audit.AuditActions.CatalogApprovalUpdate, "requires_approval=true"),
+                (Application.Audit.AuditActions.CatalogSelfApprovalUpdate, "allow_self_approval=false"),
+            ],
+            _audit.Entries.Select(e => (e.Action, e.Detail)));
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
     public async Task Successful_administration_is_audited_with_actor_and_target()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -340,15 +398,15 @@ public sealed class CatalogAccessTests
         private readonly List<Catalog> _catalogs = [];
         private readonly List<CatalogMembership> _memberships = [];
 
-        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role)>> ListAsync(
+        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval, bool AllowSelfApproval)>> ListAsync(
             Guid organizationId, string? subject, CancellationToken cancellationToken)
         {
-            IReadOnlyList<(Guid, string, DateTimeOffset, CatalogRole?)> rows = _catalogs
+            IReadOnlyList<(Guid, string, DateTimeOffset, CatalogRole?, bool, bool)> rows = _catalogs
                 .Where(c => c.OrganizationId == organizationId)
                 .Select(c => (c, role: _memberships.FirstOrDefault(m => m.CatalogId == c.Id && m.Subject == subject)?.Role))
                 .Where(x => subject is null || x.role is not null)
                 .OrderBy(x => x.c.Name, StringComparer.Ordinal)
-                .Select(x => (x.c.Id, x.c.Name, x.c.CreatedAt, x.role))
+                .Select(x => (x.c.Id, x.c.Name, x.c.CreatedAt, x.role, x.c.RequiresApproval, x.c.AllowSelfApproval))
                 .ToList();
             return Task.FromResult(rows);
         }
@@ -368,6 +426,9 @@ public sealed class CatalogAccessTests
         public Task<CatalogMembership?> FindMembershipAsync(Catalog catalog, string subject, CancellationToken cancellationToken) =>
             Task.FromResult(_memberships.FirstOrDefault(m => m.CatalogId == catalog.Id && m.Subject == subject));
 
+        public Task<IReadOnlyList<CatalogMembership>> ListMembershipsAsync(Catalog catalog, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<CatalogMembership>>(_memberships.Where(m => m.CatalogId == catalog.Id).OrderBy(m => m.Subject, StringComparer.Ordinal).ToList());
+
         public void Add(Catalog catalog) => _catalogs.Add(catalog);
 
         public void Add(CatalogMembership membership) => _memberships.Add(membership);
@@ -375,5 +436,15 @@ public sealed class CatalogAccessTests
         public void Remove(CatalogMembership membership) => _memberships.Remove(membership);
 
         public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public int ApprovalSaves { get; private set; }
+
+        public int HeldAssets { get; set; }
+
+        public Task<int> SaveApprovalSettingAsync(Catalog catalog, bool requirementChanged, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ApprovalSaves++;
+            return Task.FromResult(requirementChanged && !catalog.RequiresApproval ? HeldAssets : 0);
+        }
     }
 }

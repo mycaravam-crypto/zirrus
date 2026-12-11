@@ -94,6 +94,18 @@ public sealed class IngestionUseCaseTests
         Assert.Empty(_store.Jobs);
     }
 
+    [Theory]
+    [InlineData(false, ReviewStatus.NotRequired)]
+    [InlineData(true, ReviewStatus.Pending)]
+    public async Task Processing_holds_the_asset_for_review_when_the_catalog_requires_approval(bool requiresApproval, ReviewStatus expected)
+    {
+        var asset = StoredAsset();
+        _store.RequiresApproval = requiresApproval;
+        await Pipeline().RunAsync(Job(asset, PipelineStages.Scan), Ct);
+        await Pipeline().RunAsync(Job(asset, PipelineStages.Process), Ct);
+        Assert.Equal((AssetState.Active, expected, !requiresApproval), (asset.State, asset.ReviewStatus, asset.IsPublished));
+    }
+
     [Fact]
     public async Task Interrupted_uploads_fail_the_asset_and_rethrow()
     {
@@ -282,7 +294,7 @@ public sealed class IngestionUseCaseTests
 
         public bool Exists { get; set; }
 
-        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role)>> ListAsync(Guid organizationId, string? subject, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<(Guid Id, string Name, DateTimeOffset CreatedAt, CatalogRole? Role, bool RequiresApproval, bool AllowSelfApproval)>> ListAsync(Guid organizationId, string? subject, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<CatalogRole?> FindRoleAsync(Guid organizationId, Guid catalogId, string subject, CancellationToken cancellationToken) =>
@@ -298,6 +310,8 @@ public sealed class IngestionUseCaseTests
 
         public Task<CatalogMembership?> FindMembershipAsync(Catalog catalog, string subject, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public Task<IReadOnlyList<CatalogMembership>> ListMembershipsAsync(Catalog catalog, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public void Add(Catalog catalog) => throw new NotSupportedException();
 
         public void Add(CatalogMembership membership) => throw new NotSupportedException();
@@ -305,6 +319,8 @@ public sealed class IngestionUseCaseTests
         public void Remove(CatalogMembership membership) => throw new NotSupportedException();
 
         public Task SaveChangesAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<int> SaveApprovalSettingAsync(Catalog catalog, bool requirementChanged, DateTimeOffset now, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class Store : IIngestionStore, IMetadataExtractor
@@ -324,6 +340,10 @@ public sealed class IngestionUseCaseTests
         public int Saves { get; private set; }
 
         public int Completed { get; private set; }
+
+        public bool RequiresApproval { get; set; }
+
+        public Task<bool> RequiresApprovalAsync(Guid catalogId, CancellationToken cancellationToken) => Task.FromResult(RequiresApproval);
 
         public Task<Asset?> FindAssetAsync(Guid catalogId, Guid assetId, CancellationToken cancellationToken) =>
             Task.FromResult(Assets.SingleOrDefault(a => a.CatalogId == catalogId && a.Id == assetId));
