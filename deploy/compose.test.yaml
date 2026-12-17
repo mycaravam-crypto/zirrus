@@ -3,7 +3,7 @@
 # The CI runner maps "keycloak" to 127.0.0.1 so browser and API share one issuer URL.
 services:
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2
+    image: quay.io/keycloak/keycloak:26.8.3
     command: ["start-dev", "--import-realm", "--http-port=8180", "--health-enabled=true"]
     environment:
       KC_HOSTNAME: http://keycloak:8180
